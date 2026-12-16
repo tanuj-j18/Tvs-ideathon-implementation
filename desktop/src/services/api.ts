@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
+export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
 
 export type HealthResponse = {
   status: string;
@@ -10,27 +10,109 @@ export type HealthResponse = {
     cloud_llm_configured: boolean;
     faiss_available: boolean;
     ocr_configured: boolean;
+    zotero_web_configured?: boolean;
+    scopus_configured?: boolean;
+    semantic_scholar_key_configured?: boolean;
+    web_search_configured?: boolean;
+    fts5_available?: boolean;
   };
   library?: { papers: number; documents: number; chunks: number; vectors: number };
 };
+
 export type ResearchSource = {
   label: string; title: string; source?: string; content: string;
   page_number?: number | null; doi?: string | null; url?: string | null;
   score?: number | null; paper_id?: number | null; document_id?: string | null;
 };
+
 export type ResearchResult = {
   query: string; answer: string; synthesis_mode: string; papers_found: number;
   papers_added: number; evidence_count: number; sources: ResearchSource[]; warnings: string[];
-  citation_validation?: { has_citations: boolean; references_used: string[]; unknown_references: string[]; all_references_valid: boolean; validation_scope: string };
+  citation_validation?: {
+    has_citations: boolean;
+    references_used: string[];
+    unknown_references: string[];
+    all_references_valid: boolean;
+    validation_scope: string;
+  };
 };
+
 export type ResearchStatus = {
-  research_id: string; query: string; status: "queued" | "running" | "completed" | "failed";
-  progress: number; stage: string; error?: string | null; result?: ResearchResult | null;
+  research_id: string;
+  query: string;
+  status: "queued" | "running" | "completed" | "failed";
+  progress: number;
+  stage: string;
+  error?: string | null;
+  result?: ResearchResult | null;
+  created_at?: string;
 };
+
 export type DocumentItem = {
   id: string; filename: string; page_count: number; extraction_method?: string | null;
   status: string; error?: string | null; created_at: string;
 };
+
+export type PaperItem = {
+  id: number;
+  title: string;
+  abstract?: string | null;
+  doi?: string | null;
+  publication_year?: number | null;
+  authors?: string | null;
+  venue?: string | null;
+  landing_page_url?: string | null;
+  open_access_url?: string | null;
+  source_name?: string | null;
+  chunk_count?: number;
+  created_at?: string;
+};
+
+export type HistoryItem = {
+  id: string;
+  query: string;
+  status: "queued" | "running" | "completed" | "failed" | string;
+  progress: number;
+  stage?: string | null;
+  error?: string | null;
+  created_at: string;
+  updated_at?: string;
+};
+
+export type ZoteroStatusResponse = {
+  local: { configured: boolean; connected: boolean; message: string };
+  web: { configured: boolean; connected: boolean; message: string };
+};
+
+export type ZoteroPaper = {
+  id: number;
+  title: string;
+  abstract?: string | null;
+  doi?: string | null;
+  publication_year?: number | null;
+  authors?: string | null;
+  venue?: string | null;
+  landing_page_url?: string | null;
+  library_type: string;
+  item_key: string;
+  item_type: string;
+};
+
+export type SourceConfig = { id: string; configured: boolean };
+
+export type KeywordHit = {
+  chunk_id: string;
+  content: string;
+  source_label: string;
+  rank: number;
+  paper_id?: number | null;
+  document_id?: string | null;
+  page_number?: number | null;
+  title?: string | null;
+  doi?: string | null;
+};
+
+export type SettingRow = { key: string; value: string; updated_at: string };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -55,3 +137,45 @@ export const uploadPdf = async (file: File) => {
   const body = new FormData(); body.append("file", file);
   return request<{ document_id: string; filename: string; status: string }>("/documents/upload", { method: "POST", body });
 };
+
+export const listPapers = (q = "", limit = 100) => {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (q.trim()) params.set("q", q.trim());
+  return request<{ papers: PaperItem[] }>(`/papers?${params.toString()}`);
+};
+
+export const keywordSearch = (q: string, limit = 15) =>
+  request<{ query: string; results: KeywordHit[] }>(`/intelligence/keyword-search?q=${encodeURIComponent(q)}&limit=${limit}`);
+
+export const listHistory = (limit = 100) => request<{ items: HistoryItem[] }>(`/history?limit=${limit}`);
+export const getSettings = () => request<{ settings: SettingRow[] }>("/settings");
+export const patchSettings = (payload: Record<string, unknown>) =>
+  request<{ updated: string[] }>("/settings", {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+
+export const getZoteroStatus = () => request<ZoteroStatusResponse>("/integrations/zotero/status");
+export const syncZotero = (library: "local" | "web" = "local", limit = 1000) =>
+  request<Record<string, unknown>>(`/integrations/zotero/sync?library=${library}&limit=${limit}`, { method: "POST" });
+export const syncZoteroAttachments = (library: "local" | "web" = "local", limit = 1000) =>
+  request<Record<string, unknown>>(`/integrations/zotero/sync-attachments?library=${library}&limit=${limit}`, { method: "POST" });
+export const listZoteroPapers = (limit = 100) => request<{ papers: ZoteroPaper[] }>(`/integrations/zotero/papers?limit=${limit}`);
+
+export const listSources = () => request<{ sources: SourceConfig[] }>("/sources");
+export const searchSources = (query: string, providers: string[], limit = 10) =>
+  request<{
+    query: string;
+    providers: string[];
+    results: PaperItem[];
+    result_count: number;
+    unique_papers_saved: number;
+    matched_or_updated: number;
+    warnings: string[];
+  }>("/sources/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, providers, limit }),
+  });
+
+export const getExportUrl = (researchId: string, format: "pdf" | "docx" | "json") =>
+  `${API_BASE}/reports/${researchId}/export?format=${format}`;

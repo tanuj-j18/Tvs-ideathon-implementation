@@ -6,6 +6,8 @@ from app.database.connection import get_connection
 
 def test_new_milestone_routes_and_migrations():
     with TestClient(app) as client:
+        assert client.get('/api/v1/documents').status_code == 200
+        assert client.get('/api/v1/papers').status_code == 200
         assert client.get('/api/v1/integrations/zotero/status').status_code == 200
         assert client.get('/api/v1/integrations/zotero/papers').status_code == 200
         assert client.get('/api/v1/sources').status_code == 200

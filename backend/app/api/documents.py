@@ -42,3 +42,35 @@ def get_document(document_id: str):
     if not row:
         raise HTTPException(status_code=404, detail="Document not found")
     return dict(row)
+
+
+@router.get("/papers")
+def list_papers(q: str | None = None, limit: int = 100):
+    bounded_limit = max(1, min(limit, 500))
+    search_term = f"%{q.strip()}%" if q and q.strip() else None
+    with get_connection() as db:
+        if search_term:
+            rows = db.execute(
+                """SELECT p.id, p.title, p.abstract, p.doi, p.publication_year, p.authors,
+                          p.venue, p.landing_page_url, p.open_access_url, p.source_name,
+                          p.created_at,
+                          (SELECT COUNT(*) FROM document_chunks dc WHERE dc.paper_id = p.id) AS chunk_count
+                   FROM papers p
+                   WHERE p.title LIKE ? OR COALESCE(p.doi, '') LIKE ? OR COALESCE(p.authors, '') LIKE ?
+                      OR COALESCE(p.venue, '') LIKE ? OR COALESCE(p.source_name, '') LIKE ?
+                   ORDER BY p.created_at DESC, p.id DESC
+                   LIMIT ?""",
+                (search_term, search_term, search_term, search_term, search_term, bounded_limit),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                """SELECT p.id, p.title, p.abstract, p.doi, p.publication_year, p.authors,
+                          p.venue, p.landing_page_url, p.open_access_url, p.source_name,
+                          p.created_at,
+                          (SELECT COUNT(*) FROM document_chunks dc WHERE dc.paper_id = p.id) AS chunk_count
+                   FROM papers p
+                   ORDER BY p.created_at DESC, p.id DESC
+                   LIMIT ?""",
+                (bounded_limit,),
+            ).fetchall()
+    return {"papers": [dict(row) for row in rows]}
