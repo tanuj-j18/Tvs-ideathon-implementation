@@ -79,6 +79,10 @@ def initialize_database() -> None:
             key TEXT PRIMARY KEY, value TEXT NOT NULL,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS app_credentials (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         """)
         # RiDE Milestones 3-6: additive, restart-safe schema migrations.
         db.executescript("""
