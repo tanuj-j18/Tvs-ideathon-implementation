@@ -9,11 +9,13 @@ from app.api.sources import router as sources_router
 from app.api.intelligence import router as intelligence_router
 from app.api.workspace import router as workspace_router
 from app.core.config import settings
+from app.core.credentials import apply_runtime_credentials
 from app.database.connection import initialize_database
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize_database()
+    apply_runtime_credentials()
     yield
 
 app = FastAPI(title=settings.app_name, version="0.6.0", lifespan=lifespan)

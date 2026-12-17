@@ -1,7 +1,47 @@
-import json,uuid
-from fastapi import APIRouter,HTTPException,Response
+import json
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel
+from app.core.credentials import (
+    delete_credential,
+    get_credentials_summary,
+    save_credentials,
+    verify_provider_key,
+)
 from app.database.connection import get_connection
 router=APIRouter(tags=["workspace"])
+
+class CredentialsPayload(BaseModel):
+    credentials: dict[str, str]
+
+class VerifyPayload(BaseModel):
+    provider: str
+
+@router.get("/credentials")
+def list_credentials():
+    return {"credentials": get_credentials_summary()}
+
+@router.put("/credentials")
+def update_credentials(payload: CredentialsPayload):
+    try:
+        updated = save_credentials(payload.credentials)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    return {"updated": updated, "credentials": get_credentials_summary()}
+
+@router.delete("/credentials/{key}")
+def remove_credential(key: str):
+    try:
+        delete_credential(key)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    return {"deleted": key, "credentials": get_credentials_summary()}
+
+@router.post("/credentials/verify")
+def verify_credentials(payload: VerifyPayload):
+    try:
+        return verify_provider_key(payload.provider)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
 
 @router.get("/history")
 def history(limit:int=50):
