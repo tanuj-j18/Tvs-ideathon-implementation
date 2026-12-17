@@ -60,6 +60,18 @@ def _store_openalex_papers(records: list[dict]) -> tuple[list[str], int]:
     return chunk_ids, papers_added
 
 
+def _get_top_k() -> int:
+    with get_connection() as db:
+        row = db.execute("SELECT value FROM app_settings WHERE key='default_top_k'").fetchone()
+    if row:
+        try:
+            val = int(json.loads(row["value"]))
+            return max(2, min(val, 20))
+        except Exception:
+            pass
+    return settings.retrieval_top_k
+
+
 def run_research(job_id: str, query: str) -> None:
     try:
         _set_job(job_id, "running", 8, "Searching OpenAlex")
@@ -78,7 +90,7 @@ def run_research(job_id: str, query: str) -> None:
             except Exception as exc:
                 source_warnings.append(f"Could not embed newly discovered abstracts: {exc}")
         _set_job(job_id, "running", 65, "Retrieving evidence from indexed papers and PDFs")
-        evidence, retrieval_warnings = hybrid_retrieve(query, settings.retrieval_top_k)
+        evidence, retrieval_warnings = hybrid_retrieve(query, _get_top_k())
         _set_job(job_id, "running", 85, "Preparing evidence-backed response")
         answer, synthesis_mode, synthesis_warnings, citation_validation = synthesize(query, evidence)
         sources = []
