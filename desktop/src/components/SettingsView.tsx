@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  AlertCircle, CheckCircle2, Cpu, LoaderCircle, RefreshCw, Save, ShieldCheck,
+  AlertCircle, CheckCircle2, Cpu, Eye, EyeOff, KeyRound,
+  LoaderCircle, RefreshCw, Save, ShieldCheck, Trash2, Zap,
 } from "lucide-react";
 import {
-  getSettings, patchSettings,
-  type HealthResponse, type SourceConfig, listSources,
+  deleteCredential, getCredentials, getSettings, listSources,
+  patchSettings, saveCredentials, verifyCredential,
+  type CredentialItem, type HealthResponse, type SourceConfig,
 } from "../services/api";
 
 type SettingsViewProps = {
@@ -12,7 +14,7 @@ type SettingsViewProps = {
   onRefreshHealth: () => Promise<void>;
 };
 
-const ALL_SOURCES = ["openalex", "crossref", "semantic_scholar", "scopus", "web"];
+const ALL_SOURCES = ["openalex", "crossref", "semantic_scholar", "scopus"];
 
 export default function SettingsView({ health, onRefreshHealth }: SettingsViewProps) {
   const [topK, setTopK] = useState(8);
@@ -20,19 +22,28 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
   const [privacyCloudEnabled, setPrivacyCloudEnabled] = useState(false);
   const [exportFormat, setExportFormat] = useState<"pdf" | "docx" | "json">("pdf");
   const [sourceConfigs, setSourceConfigs] = useState<SourceConfig[]>([]);
+  const [credentials, setCredentials] = useState<CredentialItem[]>([]);
+  const [draftKeys, setDraftKeys] = useState<Record<string, string>>({});
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [verifyStatus, setVerifyStatus] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [verifying, setVerifying] = useState("");
+  const [savingKeys, setSavingKeys] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
   const [error, setError] = useState("");
 
-  const loadSettings = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     try {
-      const [sRes, srcRes] = await Promise.all([getSettings(), listSources()]);
+      const [sRes, srcRes, credRes] = await Promise.all([getSettings(), listSources(), getCredentials()]);
       setSourceConfigs(srcRes.sources);
+      setCredentials(credRes.credentials);
       for (const row of sRes.settings) {
         try {
           const val = JSON.parse(row.value);
           if (row.key === "default_top_k" && typeof val === "number") setTopK(val);
-          if (row.key === "default_sources" && Array.isArray(val)) setDefaultSources(val);
+          if (row.key === "default_sources" && Array.isArray(val)) {
+            setDefaultSources(val.filter((item) => ALL_SOURCES.includes(item)));
+          }
           if (row.key === "privacy_cloud_enabled") setPrivacyCloudEnabled(Boolean(val));
           if (row.key === "last_export_format" && (val === "pdf" || val === "docx" || val === "json")) setExportFormat(val);
         } catch {
@@ -45,26 +56,82 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
   }, []);
 
   useEffect(() => {
-    void loadSettings();
-  }, [loadSettings]);
+    void loadAll();
+  }, [loadAll]);
 
-  async function handleSave() {
+  async function handleSavePreferences() {
     setSaving(true);
     setSavedMsg("");
     setError("");
     try {
       await patchSettings({
         default_top_k: Math.max(2, Math.min(20, Number(topK) || 8)),
-        default_sources: defaultSources,
+        default_sources: defaultSources.length > 0 ? defaultSources : ["openalex"],
         privacy_cloud_enabled: privacyCloudEnabled,
         last_export_format: exportFormat,
       });
-      setSavedMsg("Settings saved to local SQLite database.");
-      await loadSettings();
+      setSavedMsg("Workspace preferences saved.");
+      await loadAll();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save settings");
+      setError(e instanceof Error ? e.message : "Failed to save preferences");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSaveApiKeys() {
+    const nonEmpty: Record<string, string> = {};
+    for (const [k, v] of Object.entries(draftKeys)) {
+      if (v.trim()) nonEmpty[k] = v.trim();
+    }
+    if (Object.keys(nonEmpty).length === 0) {
+      setError("Type at least one API key or setting value before clicking Save API Keys.");
+      return;
+    }
+    setSavingKeys(true);
+    setSavedMsg("");
+    setError("");
+    try {
+      const res = await saveCredentials(nonEmpty);
+      setCredentials(res.credentials);
+      setDraftKeys({});
+      await onRefreshHealth();
+      await loadAll();
+      setSavedMsg(`Saved ${res.updated.length} key(s) locally. Active immediately — no restart needed.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save API keys");
+    } finally {
+      setSavingKeys(false);
+    }
+  }
+
+  async function handleRemoveKey(key: string) {
+    setError("");
+    setSavedMsg("");
+    try {
+      const res = await deleteCredential(key);
+      setCredentials(res.credentials);
+      await onRefreshHealth();
+      await loadAll();
+      setSavedMsg(`Removed custom value for ${key}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to remove key");
+    }
+  }
+
+  async function handleVerify(provider: "openai" | "scopus" | "zotero_web") {
+    setVerifying(provider);
+    setError("");
+    try {
+      const res = await verifyCredential(provider);
+      setVerifyStatus((prev) => ({ ...prev, [provider]: { ok: res.ok, message: res.message } }));
+    } catch (e) {
+      setVerifyStatus((prev) => ({
+        ...prev,
+        [provider]: { ok: false, message: e instanceof Error ? e.message : "Check failed" },
+      }));
+    } finally {
+      setVerifying("");
     }
   }
 
@@ -80,21 +147,108 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
     <div className="page-container">
       <div className="page-header">
         <div>
-          <span className="muted-label">MILESTONE 6 · WORKSPACE PREFERENCES</span>
-          <h1>Settings & Capabilities</h1>
+          <span className="muted-label">IN-APP CREDENTIALS & PREFERENCES</span>
+          <h1>Settings & API Keys</h1>
           <p>
-            Configure allowlisted local preferences stored in SQLite. API keys stay strictly inside <code>backend/.env</code> and are never exposed via HTTP settings.
+            Configure your own OpenAI, Scopus, Zotero, or Ollama keys directly inside the app — zero manual backend file editing required. Keys are stored locally on your PC and masked in the UI.
           </p>
         </div>
         <div className="page-actions">
-          <button className="secondary-btn" onClick={() => { void onRefreshHealth(); void loadSettings(); }}>
-            <RefreshCw size={14} /> Refresh Diagnostics
+          <button className="secondary-btn" onClick={() => { void onRefreshHealth(); void loadAll(); }}>
+            <RefreshCw size={14} /> Refresh Status
           </button>
         </div>
       </div>
 
       {error && <div className="error-banner"><AlertCircle size={16} />{error}</div>}
       {savedMsg && <div className="success-banner"><CheckCircle2 size={15} />{savedMsg}</div>}
+
+      <section className="section-card" style={{ marginBottom: 18 }}>
+        <div className="card-heading" style={{ flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <span className="muted-label">USER API KEYS (STORED LOCALLY IN SQLITE)</span>
+            <h2><KeyRound size={17} style={{ verticalAlign: "-3px", marginRight: 7, color: "#5f784b" }} />API Keys & Connections</h2>
+          </div>
+          <button className="primary-btn" onClick={() => void handleSaveApiKeys()} disabled={savingKeys}>
+            {savingKeys ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />} Save API Keys
+          </button>
+        </div>
+        <p>
+          Paste any key below and click <b>Save API Keys</b>. They take effect immediately for synthesis, Scopus discovery, and Zotero sync without restarting the app.
+        </p>
+
+        <div className="verify-strip">
+          {(["openai", "scopus", "zotero_web"] as const).map((prov) => (
+            <div className="verify-chip-wrap" key={prov}>
+              <button
+                type="button"
+                className="secondary-btn"
+                disabled={!!verifying}
+                onClick={() => void handleVerify(prov)}
+              >
+                {verifying === prov ? <LoaderCircle className="spin" size={12} /> : <Zap size={12} />}
+                Test {prov === "openai" ? "OpenAI / LLM" : prov === "scopus" ? "Scopus" : "Zotero Web"}
+              </button>
+              {verifyStatus[prov] && (
+                <small className={verifyStatus[prov].ok ? "verify-ok" : "verify-fail"}>
+                  {verifyStatus[prov].message}
+                </small>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="cred-grid">
+          {credentials.map((cred) => {
+            const isShown = !!revealed[cred.key];
+            return (
+              <div className="cred-card" key={cred.key}>
+                <div className="cred-top">
+                  <b>{cred.label}</b>
+                  <span className={cred.configured ? "badge-on" : "badge-off"}>
+                    {cred.configured ? (cred.source === "ui" ? "Saved in App" : "From .env") : "Not Set"}
+                  </span>
+                </div>
+                <small className="cred-desc">{cred.description}</small>
+                {cred.configured && (
+                  <div className="cred-current">
+                    <span>Active: <code>{cred.preview}</code></span>
+                    {cred.source === "ui" && (
+                      <button
+                        type="button"
+                        className="icon-del-btn"
+                        title="Remove saved key"
+                        onClick={() => void handleRemoveKey(cred.key)}
+                      >
+                        <Trash2 size={12} /> Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="cred-input-row">
+                  <input
+                    type={cred.is_secret && !isShown ? "password" : "text"}
+                    value={draftKeys[cred.key] ?? ""}
+                    onChange={(e) => setDraftKeys((prev) => ({ ...prev, [cred.key]: e.target.value }))}
+                    placeholder={cred.configured ? "Enter new value to update..." : cred.placeholder}
+                    autoComplete="off"
+                  />
+                  {cred.is_secret && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      title={isShown ? "Hide value" : "Show value"}
+                      onClick={() => setRevealed((prev) => ({ ...prev, [cred.key]: !prev[cred.key] }))}
+                    >
+                      {isShown ? <EyeOff size={13} /> : <Eye size={13} />}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="view-grid-two">
         <section className="section-card">
@@ -116,11 +270,11 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
                 value={topK}
                 onChange={(e) => setTopK(Number(e.target.value))}
               />
-              <small>Controls how many top `[S1..Sk]` passages are selected per query.</small>
+              <small>Controls how many top `[S1..Sk]` passages are selected per research run.</small>
             </label>
 
             <div className="field-group">
-              <b>Preferred Discovery Sources</b>
+              <b>Preferred Academic Discovery Sources</b>
               <div className="provider-chips" style={{ marginTop: 6 }}>
                 {ALL_SOURCES.map((src) => {
                   const active = defaultSources.includes(src);
@@ -154,14 +308,14 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
                 onChange={(e) => setPrivacyCloudEnabled(e.target.checked)}
               />
               <span>
-                <b>Allow optional cloud LLM/embedding calls when API keys are set</b>
+                <b>Allow cloud LLM synthesis when OpenAI API key is set</b>
                 <small style={{ display: "block", color: "#738078" }}>
-                  When unchecked or without keys, the system remains in local Extractive Fallback mode.
+                  Without an OpenAI/Ollama key, the assistant stays in 100% local Extractive Fallback mode.
                 </small>
               </span>
             </label>
 
-            <button className="primary-btn" onClick={() => void handleSave()} disabled={saving}>
+            <button className="primary-btn" onClick={() => void handleSavePreferences()} disabled={saving}>
               {saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />} Save Preferences
             </button>
           </div>
@@ -181,17 +335,16 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
             <li><span className={caps?.local_embeddings_configured ? "cap-on" : "cap-off"} /><div><b>FastEmbed Local CPU Embeddings</b><small>all-MiniLM-L6-v2 (384-dim ONNX) — {caps?.local_embeddings_configured ? "Active" : "Unavailable"}</small></div></li>
             <li><span className={caps?.faiss_available ? "cap-on" : "cap-off"} /><div><b>FAISS Vector Engine</b><small>{caps?.faiss_available ? "Installed (IndexFlatIP)" : "NumPy fallback active"}</small></div></li>
             <li><span className={caps?.fts5_available ? "cap-on" : "cap-off"} /><div><b>SQLite FTS5 BM25 Keyword Index</b><small>{caps?.fts5_available ? "Enabled with auto-sync triggers" : "Unavailable"}</small></div></li>
-            <li><span className={caps?.cloud_llm_configured ? "cap-on" : "cap-off"} /><div><b>LLM Prose Synthesis (OPENAI_API_KEY)</b><small>{caps?.cloud_llm_configured ? "Configured" : "Not set — Extractive Fallback active (100% free & offline)"}</small></div></li>
-            <li><span className={caps?.ocr_configured ? "cap-on" : "cap-off"} /><div><b>Tesseract OCR (TESSERACT_CMD)</b><small>{caps?.ocr_configured ? "Configured for scanned PDFs" : "Optional — install Tesseract-OCR Windows .exe for scanned scans"}</small></div></li>
-            <li><span className={caps?.zotero_web_configured ? "cap-on" : "cap-off"} /><div><b>Zotero Web API (ZOTERO_API_KEY)</b><small>{caps?.zotero_web_configured ? "Configured" : "Not set — use Zotero Desktop Local API (:23119) or add key"}</small></div></li>
-            <li><span className={caps?.scopus_configured ? "cap-on" : "cap-off"} /><div><b>Elsevier Scopus (SCOPUS_API_KEY)</b><small>{caps?.scopus_configured ? "Configured" : "Entitlement/API key required in backend/.env"}</small></div></li>
-            <li><span className={caps?.web_search_configured ? "cap-on" : "cap-off"} /><div><b>Commercial Web Search (WEB_SEARCH_API_KEY)</b><small>{caps?.web_search_configured ? "Configured" : "Optional — set endpoint & key in backend/.env"}</small></div></li>
+            <li><span className={caps?.cloud_llm_configured ? "cap-on" : "cap-off"} /><div><b>LLM Prose Synthesis (OpenAI / Ollama)</b><small>{caps?.cloud_llm_configured ? "Configured & Ready" : "Not set — Extractive Fallback active (free & offline)"}</small></div></li>
+            <li><span className={caps?.scopus_configured ? "cap-on" : "cap-off"} /><div><b>Elsevier Scopus (Scopus Key)</b><small>{caps?.scopus_configured ? "Configured & Ready" : "Add key above when institutional license available"}</small></div></li>
+            <li><span className={caps?.zotero_web_configured ? "cap-on" : "cap-off"} /><div><b>Zotero Web API</b><small>{caps?.zotero_web_configured ? "Configured" : "Optional — Zotero Desktop Local API (:23119) needs no key"}</small></div></li>
+            <li><span className={caps?.ocr_configured ? "cap-on" : "cap-off"} /><div><b>Tesseract OCR</b><small>{caps?.ocr_configured ? "Executable path configured" : "Optional — set path above only for scanned image PDFs"}</small></div></li>
           </ul>
 
           {sourceConfigs.length > 0 && (
             <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid #edf0eb" }}>
               <small style={{ color: "#738078" }}>
-                Active providers: {sourceConfigs.filter((s) => s.configured).map((s) => s.id).join(", ")}
+                Ready scholarly providers: {sourceConfigs.filter((s) => s.configured).map((s) => s.id.replace("_", " ")).join(", ")}
               </small>
             </div>
           )}
