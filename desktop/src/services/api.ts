@@ -114,6 +114,18 @@ export type KeywordHit = {
 
 export type SettingRow = { key: string; value: string; updated_at: string };
 
+export type CredentialItem = {
+  key: string;
+  label: string;
+  description: string;
+  is_secret: boolean;
+  placeholder: string;
+  configured: boolean;
+  source: "ui" | "env" | "none";
+  preview: string;
+  updated_at?: string | null;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -179,3 +191,39 @@ export const searchSources = (query: string, providers: string[], limit = 10) =>
 
 export const getExportUrl = (researchId: string, format: "pdf" | "docx" | "json") =>
   `${API_BASE}/reports/${researchId}/export?format=${format}`;
+
+export async function downloadReport(researchId: string, format: "pdf" | "docx" | "json"): Promise<void> {
+  const response = await fetch(getExportUrl(researchId, format), { method: "POST" });
+  if (!response.ok) {
+    let detail = `Export failed (${response.status})`;
+    try { const body = await response.json(); detail = body.detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `ride-report-${researchId.slice(0, 8)}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+}
+
+export const getCredentials = () => request<{ credentials: CredentialItem[] }>("/credentials");
+export const saveCredentials = (credentials: Record<string, string>) =>
+  request<{ updated: string[]; credentials: CredentialItem[] }>("/credentials", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ credentials }),
+  });
+export const deleteCredential = (key: string) =>
+  request<{ deleted: string; credentials: CredentialItem[] }>(`/credentials/${encodeURIComponent(key)}`, {
+    method: "DELETE",
+  });
+export const verifyCredential = (provider: "openai" | "scopus" | "zotero_web") =>
+  request<{ ok: boolean; provider: string; message: string }>("/credentials/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider }),
+  });
