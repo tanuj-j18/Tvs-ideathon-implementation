@@ -4,7 +4,7 @@ import {
   FileSearch, LoaderCircle, RefreshCw, Search,
 } from "lucide-react";
 import {
-  getExportUrl, getResearch, listHistory,
+  downloadReport, getResearch, listHistory,
   type HistoryItem, type ResearchStatus,
 } from "../services/api";
 
@@ -17,6 +17,7 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(false);
   const [openingId, setOpeningId] = useState("");
+  const [exportingKey, setExportingKey] = useState("");
   const [error, setError] = useState("");
 
   const fetchHistory = useCallback(async () => {
@@ -122,15 +123,25 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
 
                   {item.status === "completed" && (
                     <div className="catalog-actions">
-                      {(["pdf", "docx", "json"] as const).map((fmt) => (
-                        <button
-                          key={fmt}
-                          className="secondary-btn"
-                          onClick={() => { window.open(getExportUrl(item.id, fmt), "_blank", "noopener,noreferrer"); }}
-                        >
-                          <Download size={12} /> {fmt.toUpperCase()}
-                        </button>
-                      ))}
+                      {(["pdf", "docx", "json"] as const).map((fmt) => {
+                        const key = `${item.id}-${fmt}`;
+                        return (
+                          <button
+                            key={fmt}
+                            className="secondary-btn"
+                            disabled={!!exportingKey}
+                            onClick={() => {
+                              setExportingKey(key);
+                              setError("");
+                              void downloadReport(item.id, fmt)
+                                .catch((e) => setError(e instanceof Error ? e.message : "Export failed"))
+                                .finally(() => setExportingKey(""));
+                            }}
+                          >
+                            {exportingKey === key ? <LoaderCircle className="spin" size={12} /> : <Download size={12} />} {fmt.toUpperCase()}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

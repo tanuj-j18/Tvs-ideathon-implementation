@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
-  Activity, BookOpen, FileSearch, FolderOpen, Search, Settings2, ShieldCheck,
+  Activity, BookOpen, FileSearch, FolderOpen, KeyRound, Search, Settings2, ShieldCheck,
   FileUp, LoaderCircle, ExternalLink, RefreshCw, AlertCircle, CheckCircle2,
 } from "lucide-react";
 import ResearchTools from "./components/ResearchTools";
@@ -9,6 +9,7 @@ import LibraryView from "./components/LibraryView";
 import CollectionsView from "./components/CollectionsView";
 import HistoryView from "./components/HistoryView";
 import SettingsView from "./components/SettingsView";
+import MarkdownAnswer from "./components/MarkdownAnswer";
 import {
   checkBackendHealth, createResearch, getResearch, listDocuments, uploadPdf,
   type DocumentItem, type HealthResponse, type ResearchStatus,
@@ -149,10 +150,15 @@ export default function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb">Workspace <span>/</span> <b>{TAB_LABELS[activeTab]}</b></div>
-          <div className={`connection ${connection}`}>
-            <span className="dot" />
-            {connection === "checking" ? "Checking backend" : connection === "connected" ? "Local service connected" : "Backend offline"}
-            <button className="icon-button" title="Refresh status" onClick={() => void refresh()}><RefreshCw size={13} /></button>
+          <div className="topbar-right">
+            <button type="button" className="topbar-key-btn" onClick={() => setActiveTab("settings")}>
+              <KeyRound size={13} /> API Keys
+            </button>
+            <div className={`connection ${connection}`}>
+              <span className="dot" />
+              {connection === "checking" ? "Checking backend" : connection === "connected" ? "Local service connected" : "Backend offline"}
+              <button className="icon-button" title="Refresh status" onClick={() => void refresh()}><RefreshCw size={13} /></button>
+            </div>
           </div>
         </header>
 
@@ -180,7 +186,7 @@ export default function App() {
                   <ShieldCheck size={14} />{research.result.citation_validation.all_references_valid ? "Citation reference IDs verified" : "Some citation references need review"}
                   <small>{research.result.citation_validation.validation_scope}</small>
                 </div>}
-                <div className="answer-content">{research.result.answer}</div>
+                <MarkdownAnswer content={research.result.answer} />
                 <h3 className="sources-title">Traceable evidence</h3>
                 <div className="evidence-list">{research.result.sources.map((source) => <article className="evidence-card" key={source.label}>
                   <div className="evidence-top"><b>[{source.label}] {source.title}</b>{source.url && <a href={source.url} target="_blank" rel="noreferrer" title="Open paper"><ExternalLink size={14} /></a>}</div>
@@ -228,7 +234,7 @@ export default function App() {
         )}
 
         {activeTab === "collections" && (
-          <CollectionsView onLibraryChanged={refresh} />
+          <CollectionsView onLibraryChanged={refresh} onOpenSettings={() => setActiveTab("settings")} />
         )}
 
         {activeTab === "history" && (

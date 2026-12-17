@@ -10,9 +10,10 @@ import {
 
 type CollectionsViewProps = {
   onLibraryChanged: () => Promise<void>;
+  onOpenSettings: () => void;
 };
 
-export default function CollectionsView({ onLibraryChanged }: CollectionsViewProps) {
+export default function CollectionsView({ onLibraryChanged, onOpenSettings }: CollectionsViewProps) {
   const [zoteroStatus, setZoteroStatus] = useState<ZoteroStatusResponse | null>(null);
   const [zoteroPapers, setZoteroPapers] = useState<ZoteroPaper[]>([]);
   const [sources, setSources] = useState<SourceConfig[]>([]);
@@ -185,7 +186,7 @@ export default function CollectionsView({ onLibraryChanged }: CollectionsViewPro
             </div>
             <Globe size={18} color="#5f784b" />
           </div>
-          <p>Select providers to query in parallel. Matching works are deduplicated by DOI, External ID, and Title+Year.</p>
+          <p>Select scholarly providers to query in parallel (OpenAlex, Crossref, Semantic Scholar, and Scopus). Matching works are deduplicated by DOI, External ID, and Title+Year.</p>
 
           <div className="provider-chips">
             {sources.map((src) => {
@@ -204,6 +205,11 @@ export default function CollectionsView({ onLibraryChanged }: CollectionsViewPro
                 </button>
               );
             })}
+            {sources.some((s) => s.id === "scopus" && !s.configured) && (
+              <button type="button" className="text-link-btn" onClick={onOpenSettings}>
+                Configure Scopus API Key →
+              </button>
+            )}
           </div>
 
           <div className="inline-search-row" style={{ marginTop: 12 }}>
