@@ -9,6 +9,7 @@ router = APIRouter(tags=["research"])
 
 class ResearchRequest(BaseModel):
     query: str = Field(min_length=3, max_length=1000)
+    providers: list[str] | None = None
 
     @field_validator("query")
     @classmethod
@@ -24,7 +25,10 @@ async def create_research(payload: ResearchRequest, background_tasks: Background
     with get_connection() as db:
         db.execute("INSERT INTO research_sessions(id, query, status, stage) VALUES (?, ?, 'queued', 'Queued')",
                    (research_id, payload.query.strip()))
-    background_tasks.add_task(run_research, research_id, payload.query.strip())
+    if payload.providers:
+        background_tasks.add_task(run_research, research_id, payload.query.strip(), payload.providers)
+    else:
+        background_tasks.add_task(run_research, research_id, payload.query.strip())
     return {"research_id": research_id, "status": "queued", "query": payload.query.strip()}
 
 @router.get("/research/{research_id}")

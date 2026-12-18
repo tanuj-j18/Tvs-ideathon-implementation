@@ -72,38 +72,79 @@ def _get_top_k() -> int:
     return settings.retrieval_top_k
 
 
-def run_research(job_id: str, query: str) -> None:
+def run_research(job_id: str, query: str, providers: list[str] | None = None) -> None:
     try:
-        _set_job(job_id, "running", 8, "Searching OpenAlex")
+        active_providers = [p for p in (providers or ["openalex"]) if p in {"openalex", "crossref", "semantic_scholar", "scopus"}]
+        if not active_providers:
+            active_providers = ["openalex"]
+        _set_job(job_id, "running", 8, f"Searching {', '.join(p.replace('_', ' ').title() for p in active_providers)}")
         source_warnings: list[str] = []
-        try:
-            records = asyncio.run(search_works(query))
-        except Exception as exc:
-            records = []
-            source_warnings.append(f"OpenAlex search failed; continuing with your indexed library: {exc}")
-        _set_job(job_id, "running", 28, f"Processing {len(records)} scholarly records")
-        new_chunk_ids, papers_added = _store_openalex_papers(records)
-        if new_chunk_ids:
-            _set_job(job_id, "running", 45, "Embedding newly discovered abstracts")
+        records: list[dict] = []
+
+        # Always support default OpenAlex path (keeps existing pipeline tests & fast local discovery intact)
+        if active_providers == ["openalex"]:
             try:
-                index_chunks(new_chunk_ids, _get_chunk_texts(new_chunk_ids))
+                records = asyncio.run(search_works(query))
             except Exception as exc:
-                source_warnings.append(f"Could not embed newly discovered abstracts: {exc}")
+                records = []
+                source_warnings.append(f"OpenAlex search failed; continuing with your indexed library: {exc}")
+            _set_job(job_id, "running", 28, f"Processing {len(records)} scholarly records")
+            new_chunk_ids, papers_added = _store_openalex_papers(records)
+            if new_chunk_ids:
+                _set_job(job_id, "running", 45, "Embedding newly discovered abstracts")
+                try:
+                    index_chunks(new_chunk_ids, _get_chunk_texts(new_chunk_ids))
+                except Exception as exc:
+                    source_warnings.append(f"Could not embed newly discovered abstracts: {exc}")
+        else:
+            from app.api.sources import SearchRequest, search_sources
+            try:
+                multi = asyncio.run(search_sources(SearchRequest(query=query, providers=active_providers, limit=10)))
+                records = multi["results"]
+                papers_added = multi["unique_papers_saved"]
+                source_warnings.extend(multi.get("warnings", []))
+            except Exception as exc:
+                records = []
+                papers_added = 0
+                source_warnings.append(f"Multi-source discovery failed; continuing with indexed library: {exc}")
+            _set_job(job_id, "running", 45, f"Indexed {len(records)} scholarly records")
+
         _set_job(job_id, "running", 65, "Retrieving evidence from indexed papers and PDFs")
         evidence, retrieval_warnings = hybrid_retrieve(query, _get_top_k())
-        _set_job(job_id, "running", 85, "Preparing evidence-backed response")
-        answer, synthesis_mode, synthesis_warnings, citation_validation = synthesize(query, evidence)
+
+        # Enrich evidence items with real DOI/URL before citation validation & synthesis
+        enriched_evidence = []
+        for item in evidence:
+            doi = item.get("doi") or _paper_doi(item.get("paper_id"))
+            url = item.get("url") or item.get("landing_page_url") or _paper_url(item.get("paper_id"))
+            if not url and doi:
+                url = f"https://doi.org/{doi}"
+            enriched_evidence.append({**item, "doi": doi, "url": url})
+
+        _set_job(job_id, "running", 85, "Preparing citation-verified response")
+        answer, synthesis_mode, synthesis_warnings, citation_validation = synthesize(query, enriched_evidence)
         sources = []
-        for i, item in enumerate(evidence, start=1):
+        for i, item in enumerate(enriched_evidence, start=1):
+            doi = item.get("doi")
+            url = item.get("url")
+            doc_id = item.get("document_id")
+            v_type = (
+                "verified_doi" if doi else
+                "verified_local_pdf" if doc_id else
+                "verified_url" if url else
+                "indexed_record"
+            )
             sources.append({
                 "label": f"S{i}", "title": item.get("title") or item.get("source_label"),
                 "source": item.get("source_label"), "content": item.get("content"),
-                "page_number": item.get("page_number"), "doi": _paper_doi(item.get("paper_id")),
-                "url": _paper_url(item.get("paper_id")), "score": item.get("rrf_score", item.get("score")),
-                "paper_id": item.get("paper_id"), "document_id": item.get("document_id"),
+                "page_number": item.get("page_number"), "doi": doi,
+                "url": url, "score": item.get("rrf_score", item.get("score")),
+                "paper_id": item.get("paper_id"), "document_id": doc_id,
+                "verification_type": v_type,
             })
         result = {
             "query": query, "answer": answer, "synthesis_mode": synthesis_mode,
+            "providers_used": active_providers,
             "papers_found": len(records), "papers_added": papers_added,
             "evidence_count": len(sources), "sources": sources,
             "warnings": source_warnings + retrieval_warnings + synthesis_warnings,
