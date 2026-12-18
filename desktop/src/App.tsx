@@ -37,14 +37,35 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
-  const refresh = useCallback(async () => {
+  const tryRefresh = useCallback(async (): Promise<boolean> => {
     try {
       const [healthResult, documentResult] = await Promise.all([checkBackendHealth(), listDocuments()]);
       setHealth(healthResult); setDocuments(documentResult.documents); setConnection("connected");
-    } catch { setConnection("offline"); }
+      return true;
+    } catch {
+      setConnection("offline");
+      return false;
+    }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  const refresh = useCallback(async (): Promise<void> => {
+    await tryRefresh();
+  }, [tryRefresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let attempts = 0;
+    const bootPoll = async () => {
+      const ok = await tryRefresh();
+      attempts += 1;
+      if (!ok && !cancelled && attempts < 18) {
+        setConnection("checking");
+        window.setTimeout(() => { void bootPoll(); }, 1000);
+      }
+    };
+    void bootPoll();
+    return () => { cancelled = true; };
+  }, [tryRefresh]);
 
   useEffect(() => {
     if (!research?.research_id || research.status === "completed" || research.status === "failed") return;

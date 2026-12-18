@@ -107,3 +107,4 @@ button.nav-item:hover:not(.active){background:#22342a;color:#e8eee9}
 .ans-p:last-child{margin-bottom:0}
 .ans-list{margin:0 0 10px;padding-left:18px;font-size:12.5px;line-height:1.7;color:#3a483e}
 .cite-pill{display:inline-block;padding:1px 6px;margin:0 2px;border-radius:5px;background:#e6f0df;color:#3b5d2b;font-weight:700;font-size:11px}
+.zot-connect-box{display:grid;gap:7px;margin-top:4px;padding-top:8px;border-top:1px dashed #d8e0d7}

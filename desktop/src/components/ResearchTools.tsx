@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Search, GitCompareArrows, Lightbulb, Download, Library, AlertCircle, LoaderCircle } from "lucide-react";
-import { API_BASE, downloadReport } from "../services/api";
+import { downloadReport, getApiConfig } from "../services/api";
 
 type HistoryItem = { id: string; query: string; status: string; created_at: string };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, { ...init, headers: { Accept: "application/json", ...(init?.headers ?? {}) } });
+  const { baseUrl, token } = await getApiConfig();
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { Accept: "application/json", ...authHeaders, ...(init?.headers ?? {}) } });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try { const body = await response.json(); message = body.detail ?? message; } catch { /* ignore */ }

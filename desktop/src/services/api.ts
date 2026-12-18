@@ -1,4 +1,23 @@
-export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
+import { invoke } from "@tauri-apps/api/core";
+
+const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
+
+type BackendConfig = { baseUrl: string; token: string };
+let cachedConfigPromise: Promise<BackendConfig> | null = null;
+
+export function getApiConfig(): Promise<BackendConfig> {
+  if (!cachedConfigPromise) {
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      cachedConfigPromise = invoke<BackendConfig>("get_backend_config").catch(() => ({
+        baseUrl: DEFAULT_API_BASE,
+        token: "",
+      }));
+    } else {
+      cachedConfigPromise = Promise.resolve({ baseUrl: DEFAULT_API_BASE, token: "" });
+    }
+  }
+  return cachedConfigPromise;
+}
 
 export type HealthResponse = {
   status: string;
@@ -127,9 +146,11 @@ export type CredentialItem = {
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const { baseUrl, token } = await getApiConfig();
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const response = await fetch(`${baseUrl}${path}`, {
     ...init,
-    headers: { Accept: "application/json", ...(init?.headers ?? {}) },
+    headers: { Accept: "application/json", ...authHeaders, ...(init?.headers ?? {}) },
   });
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
@@ -167,6 +188,14 @@ export const patchSettings = (payload: Record<string, unknown>) =>
   });
 
 export const getZoteroStatus = () => request<ZoteroStatusResponse>("/integrations/zotero/status");
+export const connectZoteroWeb = (api_key: string, user_id?: string) =>
+  request<{ ok: boolean; user_id: string; username?: string; message: string }>("/integrations/zotero/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key, user_id: user_id?.trim() || null }),
+  });
+export const disconnectZoteroWeb = () =>
+  request<{ ok: boolean; message: string }>("/integrations/zotero/disconnect", { method: "POST" });
 export const syncZotero = (library: "local" | "web" = "local", limit = 1000) =>
   request<Record<string, unknown>>(`/integrations/zotero/sync?library=${library}&limit=${limit}`, { method: "POST" });
 export const syncZoteroAttachments = (library: "local" | "web" = "local", limit = 1000) =>
@@ -189,11 +218,10 @@ export const searchSources = (query: string, providers: string[], limit = 10) =>
     body: JSON.stringify({ query, providers, limit }),
   });
 
-export const getExportUrl = (researchId: string, format: "pdf" | "docx" | "json") =>
-  `${API_BASE}/reports/${researchId}/export?format=${format}`;
-
 export async function downloadReport(researchId: string, format: "pdf" | "docx" | "json"): Promise<void> {
-  const response = await fetch(getExportUrl(researchId, format), { method: "POST" });
+  const { baseUrl, token } = await getApiConfig();
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const response = await fetch(`${baseUrl}/reports/${researchId}/export?format=${format}`, { method: "POST", headers });
   if (!response.ok) {
     let detail = `Export failed (${response.status})`;
     try { const body = await response.json(); detail = body.detail ?? detail; } catch { /* ignore */ }
