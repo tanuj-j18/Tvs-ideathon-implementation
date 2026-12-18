@@ -25,11 +25,16 @@ async def search_crossref(query:str, limit:int=10):
     return out
 
 async def search_semantic_scholar(query:str,limit:int=10):
+    import asyncio
     headers={}
     if settings.semantic_scholar_api_key: headers["x-api-key"]=settings.semantic_scholar_api_key
     params={"query":query,"limit":min(max(limit,1),100),"fields":"title,abstract,year,authors,venue,externalIds,url,openAccessPdf,citationCount"}
     async with httpx.AsyncClient(timeout=TIMEOUT,headers=headers) as c:
-        r=await c.get("https://api.semanticscholar.org/graph/v1/paper/search",params=params); r.raise_for_status(); items=r.json().get("data",[])
+        r=await c.get("https://api.semanticscholar.org/graph/v1/paper/search",params=params)
+        if r.status_code == 429:
+            await asyncio.sleep(1.2)
+            r=await c.get("https://api.semanticscholar.org/graph/v1/paper/search",params=params)
+        r.raise_for_status(); items=r.json().get("data",[])
     out=[]
     for x in items:
         if not x.get("title"): continue
