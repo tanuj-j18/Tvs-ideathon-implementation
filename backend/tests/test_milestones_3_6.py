@@ -81,3 +81,15 @@ def test_ui_credentials_roundtrip_and_masking(tmp_path, monkeypatch):
     finally:
         monkeypatch.undo()
         apply_runtime_credentials()
+
+
+def test_sidecar_bearer_token_enforcement(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "api_token", "unit-test-secret-token")
+    with TestClient(app) as client:
+        no_auth = client.get('/api/v1/health')
+        assert no_auth.status_code == 401
+        bad_auth = client.get('/api/v1/health', headers={'Authorization': 'Bearer wrong'})
+        assert bad_auth.status_code == 401
+        good_auth = client.get('/api/v1/health', headers={'Authorization': 'Bearer unit-test-secret-token'})
+        assert good_auth.status_code == 200

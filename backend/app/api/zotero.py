@@ -1,14 +1,67 @@
-from fastapi import APIRouter, HTTPException, Query
-from fastapi import BackgroundTasks
-from app.integrations.zotero import connection_status, list_zotero_papers, sync_library, sync_pdf_attachments
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from pydantic import BaseModel, Field
+from app.core.credentials import delete_credential, save_credentials
+from app.integrations.zotero import WEB_BASE, connection_status, list_zotero_papers, sync_library, sync_pdf_attachments
 from app.services.documents import process_document
 from app.database.connection import get_connection
+import httpx
 
 router = APIRouter(prefix="/integrations/zotero", tags=["zotero"])
+
+
+class ZoteroConnectRequest(BaseModel):
+    api_key: str = Field(min_length=6, max_length=200)
+    user_id: str | None = None
+
 
 @router.get("/status")
 def get_status():
     return connection_status()
+
+
+@router.post("/connect")
+def connect_web_account(payload: ZoteroConnectRequest):
+    """Connect Zotero Cloud using an API key and auto-resolve numeric userID via Zotero /keys/current."""
+    key = payload.api_key.strip()
+    user_id = (payload.user_id or "").strip() or None
+    username = None
+    try:
+        with httpx.Client(timeout=12.0, headers={"Zotero-API-Key": key, "Zotero-API-Version": "3"}) as client:
+            key_res = client.get(f"{WEB_BASE}/keys/current")
+            if key_res.status_code in (401, 403):
+                raise HTTPException(status_code=400, detail="Invalid Zotero API key. Please check the key from zotero.org/settings/keys.")
+            key_res.raise_for_status()
+            info = key_res.json()
+            resolved_id = str(info.get("userID") or "").strip()
+            username = info.get("username")
+            if not user_id:
+                user_id = resolved_id
+            if not user_id:
+                raise HTTPException(status_code=400, detail="Could not resolve Zotero User ID from this key; please enter your numeric User ID.")
+            # Verify library read access works cleanly
+            lib_res = client.get(f"{WEB_BASE}/users/{user_id}/items", params={"format": "json", "limit": 1})
+            if lib_res.status_code == 403:
+                raise HTTPException(status_code=400, detail="This Zotero API key does not have library read permission enabled.")
+            lib_res.raise_for_status()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach Zotero Cloud ({type(exc).__name__}).") from exc
+
+    save_credentials({"zotero_api_key": key, "zotero_user_id": user_id})
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "username": username,
+        "message": f"Connected Zotero Web account{f' ({username})' if username else ''} · User ID {user_id}",
+    }
+
+
+@router.post("/disconnect")
+def disconnect_web_account():
+    delete_credential("zotero_api_key")
+    delete_credential("zotero_user_id")
+    return {"ok": True, "message": "Zotero Web credentials cleared."}
 
 @router.post("/sync")
 def sync(library: str = Query(default="local", pattern="^(local|web)$"), limit: int = Query(default=1000, ge=1, le=5000)):
