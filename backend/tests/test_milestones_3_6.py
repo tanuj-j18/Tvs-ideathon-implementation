@@ -20,6 +20,8 @@ def test_new_milestone_routes_and_migrations():
         assert client.get('/api/v1/intelligence/keyword-search', params={'q':'leukemia'}).status_code == 200
         assert client.post('/api/v1/intelligence/compare', params={'query':'blood cancer detection'}).status_code == 200
         assert client.post('/api/v1/intelligence/gaps', params={'query':'blood cancer detection'}).status_code == 200
+        bench = client.post('/api/v1/intelligence/benchmark', params={'query':'blood cancer detection'})
+        assert bench.status_code == 200 and len(bench.json()['comparison_rows']) >= 4
     with get_connection() as db:
         tables={r['name'] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {'zotero_items','chunks_fts','research_reports','source_sync_runs','paper_sources','app_credentials'} <= tables

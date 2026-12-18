@@ -25,6 +25,8 @@ def test_pdf_upload_is_processed_and_indexed(tmp_path, monkeypatch):
         status = client.get(f"/api/v1/documents/{document_id}")
         assert status.status_code == 200
         assert status.json()["status"] == "ready"
+        pdf_file = client.get(f"/api/v1/documents/{document_id}/file")
+        assert pdf_file.status_code == 200 and pdf_file.content.startswith(b"%PDF")
         with get_connection() as db:
             count = db.execute("SELECT COUNT(*) FROM document_chunks WHERE document_id=?", (document_id,)).fetchone()[0]
         assert count >= 1
