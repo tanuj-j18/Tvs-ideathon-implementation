@@ -2469,6 +2469,7 @@ dependencies = [
 name = "ride-research-assistant"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "tauri",
  "tauri-build",
 ]
