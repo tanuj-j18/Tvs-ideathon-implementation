@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
-  Activity, BookOpen, FileSearch, FolderOpen, KeyRound, Search, Settings2, ShieldCheck,
-  FileUp, LoaderCircle, ExternalLink, RefreshCw, AlertCircle, CheckCircle2,
+  Activity, BookOpen, CheckCircle2, Download, ExternalLink, FileSearch, FileText, FileUp,
+  FolderOpen, GitCompareArrows, KeyRound, LoaderCircle, RefreshCw, Search, Settings2,
+  ShieldCheck, AlertCircle,
 } from "lucide-react";
 import ResearchTools from "./components/ResearchTools";
 import LibraryView from "./components/LibraryView";
@@ -10,9 +11,12 @@ import CollectionsView from "./components/CollectionsView";
 import HistoryView from "./components/HistoryView";
 import SettingsView from "./components/SettingsView";
 import MarkdownAnswer from "./components/MarkdownAnswer";
+import BenchmarkMatrix from "./components/BenchmarkMatrix";
 import {
-  checkBackendHealth, createResearch, getResearch, listDocuments, uploadPdf,
-  type DocumentItem, type HealthResponse, type ResearchStatus,
+  benchmarkTools, checkBackendHealth, compareEvidence, createResearch, downloadReport,
+  getResearch, isTauriRuntime, listDocuments, openLocalDocumentPdf, openSavedFilePath, uploadPdf,
+  type BenchmarkResponse, type ComparePaperGroup, type DocumentItem,
+  type HealthResponse, type ResearchStatus,
 } from "./services/api";
 
 type ConnectionState = "checking" | "connected" | "offline";
@@ -26,12 +30,26 @@ const TAB_LABELS: Record<ActiveTab, string> = {
   settings: "Settings",
 };
 
+const RESEARCH_PROVIDERS = [
+  { id: "openalex", label: "OpenAlex" },
+  { id: "crossref", label: "Crossref" },
+  { id: "semantic_scholar", label: "Semantic Scholar" },
+  { id: "scopus", label: "Scopus" },
+];
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("research");
   const [connection, setConnection] = useState<ConnectionState>("checking");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [query, setQuery] = useState("");
+  const [selectedProviders, setSelectedProviders] = useState<string[]>(["openalex", "crossref"]);
   const [research, setResearch] = useState<ResearchStatus | null>(null);
+  const [highlightedSource, setHighlightedSource] = useState("");
+  const [benchmarkData, setBenchmarkData] = useState<BenchmarkResponse | null>(null);
+  const [compareGroups, setCompareGroups] = useState<ComparePaperGroup[] | null>(null);
+  const [loadingBench, setLoadingBench] = useState(false);
+  const [exportSavedPath, setExportSavedPath] = useState("");
+  const [exportingFmt, setExportingFmt] = useState("");
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -85,14 +103,28 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [documents, refresh]);
 
+  function toggleProvider(id: string) {
+    setSelectedProviders((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter((p) => p !== id) : prev;
+      }
+      return [...prev, id];
+    });
+  }
+
   async function runResearchQuery(text: string) {
     const clean = text.trim();
     if (clean.length < 3 || busy) return;
     setActiveTab("research");
     setQuery(clean);
-    setBusy(true); setError(""); setResearch(null);
+    setBusy(true);
+    setError("");
+    setResearch(null);
+    setBenchmarkData(null);
+    setCompareGroups(null);
+    setExportSavedPath("");
     try {
-      const created = await createResearch(clean);
+      const created = await createResearch(clean, selectedProviders);
       setResearch({ research_id: created.research_id, query: clean, status: "queued", progress: 0, stage: "Queued" });
     } catch (e) { setError(e instanceof Error ? e.message : "Could not start research"); }
     finally { setBusy(false); }
@@ -114,6 +146,47 @@ export default function App() {
     finally { setUploading(false); }
   }
 
+  async function handleRunBenchmark() {
+    if (!research?.research_id || loadingBench) return;
+    setLoadingBench(true);
+    setError("");
+    try {
+      const [bench, cmp] = await Promise.all([
+        benchmarkTools({ researchId: research.research_id, query: research.query }),
+        compareEvidence(research.query, 8),
+      ]);
+      setBenchmarkData(bench);
+      setCompareGroups(cmp.papers);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not run comparison benchmark");
+    } finally {
+      setLoadingBench(false);
+    }
+  }
+
+  async function handleResultExport(format: "pdf" | "docx" | "json") {
+    if (!research?.research_id || exportingFmt) return;
+    setExportingFmt(format);
+    setError("");
+    setExportSavedPath("");
+    try {
+      const saved = await downloadReport(research.research_id, format);
+      setExportSavedPath(saved);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `Failed exporting ${format.toUpperCase()}`);
+    } finally {
+      setExportingFmt("");
+    }
+  }
+
+  function jumpToCitation(label: string) {
+    setHighlightedSource(label);
+    const el = document.getElementById(`evidence-${label}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
   useEffect(() => { if (research?.status === "completed") void refresh(); }, [research?.status, refresh]);
 
   const capabilities = health?.capabilities;
@@ -124,41 +197,21 @@ export default function App() {
         <div className="brand"><div className="brand-mark">R</div><div><strong>RiDE</strong><span>Research Assistant</span></div></div>
         <div className="workspace-label">WORKSPACE</div>
         <nav>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === "research" ? "active" : ""}`}
-            onClick={() => setActiveTab("research")}
-          >
+          <button type="button" className={`nav-item ${activeTab === "research" ? "active" : ""}`} onClick={() => setActiveTab("research")}>
             <Search size={17} /> Research
           </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === "library" ? "active" : ""}`}
-            onClick={() => setActiveTab("library")}
-          >
+          <button type="button" className={`nav-item ${activeTab === "library" ? "active" : ""}`} onClick={() => setActiveTab("library")}>
             <BookOpen size={17} /> My Library
           </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === "collections" ? "active" : ""}`}
-            onClick={() => setActiveTab("collections")}
-          >
+          <button type="button" className={`nav-item ${activeTab === "collections" ? "active" : ""}`} onClick={() => setActiveTab("collections")}>
             <FolderOpen size={17} /> Collections
           </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === "history" ? "active" : ""}`}
-            onClick={() => setActiveTab("history")}
-          >
+          <button type="button" className={`nav-item ${activeTab === "history" ? "active" : ""}`} onClick={() => setActiveTab("history")}>
             <FileSearch size={17} /> Research History
           </button>
         </nav>
         <div className="sidebar-bottom">
-          <button
-            type="button"
-            className={`nav-item ${activeTab === "settings" ? "active" : ""}`}
-            onClick={() => setActiveTab("settings")}
-          >
+          <button type="button" className={`nav-item ${activeTab === "settings" ? "active" : ""}`} onClick={() => setActiveTab("settings")}>
             <Settings2 size={17} /> Settings
           </button>
           <div className="privacy-note">
@@ -177,7 +230,7 @@ export default function App() {
             </button>
             <div className={`connection ${connection}`}>
               <span className="dot" />
-              {connection === "checking" ? "Checking backend" : connection === "connected" ? "Local service connected" : "Backend offline"}
+              {connection === "checking" ? "Starting local service..." : connection === "connected" ? "Local service connected" : "Backend offline"}
               <button className="icon-button" title="Refresh status" onClick={() => void refresh()}><RefreshCw size={13} /></button>
             </div>
           </div>
@@ -188,11 +241,29 @@ export default function App() {
             <section className="hero">
               <div className="eyebrow"><Activity size={14} /> EVIDENCE-BASED RESEARCH</div>
               <h1>Turn research questions<br />into <em>clear insights.</em></h1>
-              <p>Search OpenAlex and your indexed PDFs, retrieve relevant passages with semantic search, and generate answers grounded in traceable sources.</p>
+              <p>Search multiple scholarly sources and your local/Zotero PDFs, retrieve exact passages with Hybrid RRF, and inspect verified clickable citations.</p>
               <div className="search-panel">
                 <label htmlFor="research-query">What are you researching today?</label>
                 <textarea id="research-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="e.g. Compare recent approaches to battery thermal management in electric two-wheelers..." />
-                <div className="search-footer"><span>OpenAlex + your PDFs · evidence retrieval · citations</span><button disabled={query.trim().length < 3 || busy || connection !== "connected"} onClick={() => void handleResearch()}>{busy ? "Starting..." : "Start research"} {busy ? <LoaderCircle className="spin" size={15} /> : <Search size={15} />}</button></div>
+                <div className="provider-bar">
+                  <span className="muted-tiny">Scholarly sources (+ local PDFs):</span>
+                  <div className="provider-chips" style={{ marginTop: 0 }}>
+                    {RESEARCH_PROVIDERS.map((p) => {
+                      const active = selectedProviders.includes(p.id);
+                      return (
+                        <button
+                          type="button"
+                          key={p.id}
+                          className={`chip chip-sm ${active ? "chip-selected" : ""}`}
+                          onClick={() => toggleProvider(p.id)}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="search-footer"><span>Multi-source + your PDFs · hybrid RRF · verified citations</span><button disabled={query.trim().length < 3 || busy || connection !== "connected"} onClick={() => void handleResearch()}>{busy ? "Starting..." : "Start research"} {busy ? <LoaderCircle className="spin" size={15} /> : <Search size={15} />}</button></div>
               </div>
               {error && <div className="error-banner"><AlertCircle size={16} />{error}</div>}
             </section>
@@ -202,25 +273,86 @@ export default function App() {
               {research.status !== "completed" && research.status !== "failed" && <><div className="progress-track"><div style={{ width: `${research.progress}%` }} /></div><div className="progress-caption">{research.stage || "Working"} <b>{research.progress}%</b></div></>}
               {research.status === "failed" && <div className="error-banner"><AlertCircle size={16} />{research.error || "Research failed"}</div>}
               {research.result && <>
-                <div className="result-meta"><span>{research.result.papers_found} papers found</span><span>{research.result.evidence_count} evidence passages</span><span>Mode: {research.result.synthesis_mode.replace(/_/g, " ")}</span></div>
+                <div className="result-meta" style={{ alignItems: "center" }}>
+                  <span>{research.result.papers_found} papers found</span>
+                  <span>{research.result.evidence_count} evidence passages</span>
+                  <span>Mode: {research.result.synthesis_mode.replace(/_/g, " ")}</span>
+                  <button type="button" className="tiny-btn" disabled={loadingBench} onClick={() => void handleRunBenchmark()}>
+                    {loadingBench ? <LoaderCircle className="spin" size={12} /> : <GitCompareArrows size={12} />} Compare vs ChatGPT &amp; ResearchRabbit
+                  </button>
+                  {(["pdf", "docx", "json"] as const).map((fmt) => (
+                    <button key={fmt} type="button" className="secondary-btn" style={{ padding: "5px 9px", fontSize: 11 }} disabled={!!exportingFmt} onClick={() => void handleResultExport(fmt)}>
+                      {exportingFmt === fmt ? <LoaderCircle className="spin" size={11} /> : <Download size={11} />} {fmt.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+                {exportSavedPath && (
+                  <div className="success-banner" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+                    <span style={{ display: "flex", alignItems: "center", gap: 7 }}><CheckCircle2 size={14} /> Saved to: <code>{exportSavedPath}</code></span>
+                    {isTauriRuntime() && <button type="button" className="tiny-btn" onClick={() => void openSavedFilePath(exportSavedPath)}><FolderOpen size={12} /> Open File</button>}
+                  </div>
+                )}
                 {research.result.citation_validation && <div className={`citation-check ${research.result.citation_validation.all_references_valid ? "valid" : "invalid"}`}>
-                  <ShieldCheck size={14} />{research.result.citation_validation.all_references_valid ? "Citation reference IDs verified" : "Some citation references need review"}
+                  <ShieldCheck size={14} />
+                  {research.result.citation_validation.all_references_valid
+                    ? `All ${research.result.citation_validation.verified_count ?? research.result.citation_validation.references_used.length}/${research.result.citation_validation.total_cited ?? research.result.citation_validation.references_used.length} cited references verified against SQLite evidence (0 fake IDs)`
+                    : "Some citation references were not found in retrieved evidence"}
                   <small>{research.result.citation_validation.validation_scope}</small>
                 </div>}
-                <MarkdownAnswer content={research.result.answer} />
-                <h3 className="sources-title">Traceable evidence</h3>
-                <div className="evidence-list">{research.result.sources.map((source) => <article className="evidence-card" key={source.label}>
-                  <div className="evidence-top"><b>[{source.label}] {source.title}</b>{source.url && <a href={source.url} target="_blank" rel="noreferrer" title="Open paper"><ExternalLink size={14} /></a>}</div>
-                  <p>{source.content}</p><small>{source.source}{source.page_number ? ` · Page ${source.page_number}` : ""}{source.doi ? ` · DOI: ${source.doi}` : ""}</small>
-                </article>)}</div>
+                <MarkdownAnswer content={research.result.answer} sources={research.result.sources} onCiteClick={jumpToCitation} />
+                <h3 className="sources-title">Traceable verified citations (click any paper or PDF to verify)</h3>
+                <div className="evidence-list">{research.result.sources.map((source) => {
+                  const verifyUrl = source.url || (source.doi ? `https://doi.org/${source.doi}` : null);
+                  const badgeLabel =
+                    source.verification_type === "verified_doi" ? "Verified DOI" :
+                    source.verification_type === "verified_local_pdf" ? "Verified Local PDF" :
+                    source.verification_type === "verified_url" ? "Verified Paper URL" : "Indexed Record";
+                  return (
+                    <article
+                      className={`evidence-card ${highlightedSource === source.label ? "evidence-highlighted" : ""}`}
+                      id={`evidence-${source.label}`}
+                      key={source.label}
+                    >
+                      <div className="evidence-top">
+                        <div>
+                          <b>[{source.label}] {source.title}</b>
+                          <div style={{ marginTop: 4, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                            <span className="badge-on"><CheckCircle2 size={10} style={{ verticalAlign: "-1px", marginRight: 3 }} />{badgeLabel}</span>
+                            {source.score ? <span className="pill">RRF {Number(source.score).toFixed(4)}</span> : null}
+                          </div>
+                        </div>
+                        <div className="catalog-actions">
+                          {verifyUrl && (
+                            <a className="secondary-btn" style={{ textDecoration: "none", fontSize: 11, padding: "5px 9px" }} href={verifyUrl} target="_blank" rel="noreferrer">
+                              <ExternalLink size={12} /> Open Paper
+                            </a>
+                          )}
+                          {source.document_id && (
+                            <button
+                              type="button"
+                              className="secondary-btn"
+                              style={{ fontSize: 11, padding: "5px 9px" }}
+                              onClick={() => void openLocalDocumentPdf(source.document_id!, `${source.title || "source"}.pdf`).catch((e) => setError(e instanceof Error ? e.message : "Could not open PDF"))}
+                            >
+                              <FileText size={12} /> View PDF
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p>{source.content}</p>
+                      <small>{source.source}{source.page_number ? ` · Page ${source.page_number}` : ""}{source.doi ? ` · DOI: ${source.doi}` : ""}</small>
+                    </article>
+                  );
+                })}</div>
                 {research.result.warnings.length > 0 && <div className="warning-list">{research.result.warnings.map((warning, i) => <p key={i}><AlertCircle size={13} />{warning}</p>)}</div>}
+                {(benchmarkData || compareGroups) && <BenchmarkMatrix benchmark={benchmarkData} compareGroups={compareGroups} />}
               </>}
             </section>}
 
             <section className="lower-grid">
               <div className="section-card library-card"><div className="card-heading"><div><span className="muted-label">YOUR SOURCES</span><h2>Research library</h2></div><label className={`upload-button ${uploading ? "disabled" : ""}`}><input type="file" accept="application/pdf,.pdf" onChange={handleUpload} disabled={uploading} />{uploading ? <LoaderCircle className="spin" size={14} /> : <FileUp size={14} />} Add PDF</label></div>
                 <p>Upload papers to extract text, run OCR on scanned pages when available, and index their passages for semantic retrieval.</p>
-                <div className="source-row"><div className="source-icon openalex">O</div><div><b>OpenAlex</b><span>Scholarly metadata and abstracts</span></div><span className="source-status">Available</span></div>
+                <div className="source-row"><div className="source-icon openalex">O</div><div><b>OpenAlex &amp; Crossref</b><span>Scholarly metadata and abstracts</span></div><span className="source-status">Available</span></div>
                 <div className="source-row"><div className="source-icon pdf">PDF</div><div><b>Local PDF library</b><span>{health?.library?.documents ?? 0} uploaded documents · {health?.library?.chunks ?? 0} chunks</span></div><span className="source-status">{health?.library?.vectors ?? 0} vectors</span></div>
                 {documents.length > 0 && <div className="document-list">{documents.slice(0, 5).map((doc) => <div className="document-item" key={doc.id}><div><b>{doc.filename}</b><small>{doc.page_count} pages · {doc.extraction_method || "Processing"}</small>{doc.error && <small className="doc-error">{doc.error}</small>}</div><span className={`doc-status ${doc.status}`}>{doc.status === "ready" ? <CheckCircle2 size={13} /> : doc.status === "queued" || doc.status === "processing" ? <LoaderCircle className="spin" size={13} /> : <AlertCircle size={13} />} {doc.status}</span></div>)}</div>}
                 {documents.length > 0 && (
@@ -230,12 +362,12 @@ export default function App() {
                 )}
               </div>
               <div className="section-card activity-card"><span className="muted-label">ENGINE STATUS</span><h2>Research pipeline</h2><ul className="capability-list">
-                <li><span className={capabilities?.openalex ? "cap-on" : "cap-off"} /><div><b>OpenAlex search</b><small>External scholarly discovery</small></div></li>
-                <li><span className={capabilities?.local_embeddings_configured ? "cap-on" : "cap-off"} /><div><b>Local embeddings</b><small>FastEmbed · first run downloads model</small></div></li>
-                <li><span className={capabilities?.cloud_embeddings_configured ? "cap-on" : "cap-off"} /><div><b>Cloud embeddings</b><small>{capabilities?.cloud_embeddings_configured ? "Configured" : "Optional · add OPENAI_API_KEY"}</small></div></li>
-                <li><span className={capabilities?.faiss_available ? "cap-on" : "cap-off"} /><div><b>FAISS vector search</b><small>{capabilities?.faiss_available ? "Installed and available" : "NumPy fallback until FAISS is installed"}</small></div></li>
-                <li><span className={capabilities?.cloud_llm_configured ? "cap-on" : "cap-off"} /><div><b>Cloud LLM synthesis</b><small>{capabilities?.cloud_llm_configured ? "Configured" : "Add OPENAI_API_KEY to enable"}</small></div></li>
-                <li><span className={capabilities?.ocr_configured ? "cap-on" : "cap-off"} /><div><b>Tesseract OCR</b><small>{capabilities?.ocr_configured ? "Executable path configured" : "Optional · configure TESSERACT_CMD"}</small></div></li>
+                <li><span className={capabilities?.openalex ? "cap-on" : "cap-off"} /><div><b>OpenAlex &amp; Crossref search</b><small>External scholarly discovery</small></div></li>
+                <li><span className={capabilities?.local_embeddings_configured ? "cap-on" : "cap-off"} /><div><b>Local embeddings</b><small>FastEmbed · all-MiniLM-L6-v2 CPU</small></div></li>
+                <li><span className={capabilities?.faiss_available ? "cap-on" : "cap-off"} /><div><b>FAISS + SQLite FTS5 hybrid</b><small>{capabilities?.faiss_available ? "Active (RRF rank fusion)" : "NumPy + FTS5 active"}</small></div></li>
+                <li><span className={capabilities?.cloud_llm_configured ? "cap-on" : "cap-off"} /><div><b>LLM synthesis (OpenAI / Ollama)</b><small>{capabilities?.cloud_llm_configured ? "Configured" : "Add key in API Keys for prose synthesis"}</small></div></li>
+                <li><span className={capabilities?.scopus_configured ? "cap-on" : "cap-off"} /><div><b>Elsevier Scopus</b><small>{capabilities?.scopus_configured ? "Configured" : "Optional · add key in API Keys"}</small></div></li>
+                <li><span className={capabilities?.ocr_configured ? "cap-on" : "cap-off"} /><div><b>Tesseract OCR</b><small>{capabilities?.ocr_configured ? "Executable path configured" : "Optional · set in API Keys for scans"}</small></div></li>
               </ul>
               </div>
             </section>
@@ -263,6 +395,8 @@ export default function App() {
             onOpenResearch={(run) => {
               setQuery(run.query);
               setResearch(run);
+              setBenchmarkData(null);
+              setCompareGroups(null);
               setActiveTab("research");
             }}
           />
