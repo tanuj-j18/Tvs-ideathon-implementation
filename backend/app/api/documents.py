@@ -1,6 +1,7 @@
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from app.core.config import settings
 from app.database.connection import get_connection
 from app.services.documents import process_document
@@ -42,6 +43,18 @@ def get_document(document_id: str):
     if not row:
         raise HTTPException(status_code=404, detail="Document not found")
     return dict(row)
+
+
+@router.get("/documents/{document_id}/file")
+def get_document_file(document_id: str):
+    with get_connection() as db:
+        row = db.execute("SELECT filename, stored_path FROM documents WHERE id=?", (document_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Document not found")
+    file_path = Path(row["stored_path"])
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Stored PDF file is missing on disk")
+    return FileResponse(path=str(file_path), media_type="application/pdf", filename=row["filename"])
 
 
 @router.get("/papers")
