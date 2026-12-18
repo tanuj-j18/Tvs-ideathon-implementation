@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle, BookMarked, CheckCircle2, Cloud, ExternalLink, FolderSync,
-  Globe, Library, LoaderCircle, RefreshCw, Search,
+  Globe, KeyRound, Library, LoaderCircle, LogOut, RefreshCw, Search,
 } from "lucide-react";
 import {
-  getZoteroStatus, listSources, listZoteroPapers, searchSources, syncZotero, syncZoteroAttachments,
+  connectZoteroWeb, disconnectZoteroWeb, getZoteroStatus, listSources, listZoteroPapers,
+  searchSources, syncZotero, syncZoteroAttachments,
   type PaperItem, type SourceConfig, type ZoteroPaper, type ZoteroStatusResponse,
 } from "../services/api";
 
@@ -19,6 +20,8 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
   const [sources, setSources] = useState<SourceConfig[]>([]);
   const [selectedProviders, setSelectedProviders] = useState<string[]>(["openalex", "crossref", "semantic_scholar"]);
   const [query, setQuery] = useState("");
+  const [zotApiKey, setZotApiKey] = useState("");
+  const [zotUserId, setZotUserId] = useState("");
   const [searchResult, setSearchResult] = useState<{
     results: PaperItem[];
     result_count: number;
@@ -67,6 +70,39 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
     }
   }
 
+  async function handleConnectZotero() {
+    if (zotApiKey.trim().length < 6) return;
+    setBusy("zot-connect");
+    setError("");
+    setSyncMessage("");
+    try {
+      const res = await connectZoteroWeb(zotApiKey.trim(), zotUserId.trim() || undefined);
+      setSyncMessage(res.message);
+      setZotApiKey("");
+      setZotUserId("");
+      await loadCollections();
+      await onLibraryChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not connect Zotero Web account");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleDisconnectZotero() {
+    setBusy("zot-disconnect");
+    setError("");
+    try {
+      const res = await disconnectZoteroWeb();
+      setSyncMessage(res.message);
+      await loadCollections();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to disconnect Zotero");
+    } finally {
+      setBusy("");
+    }
+  }
+
   function toggleProvider(id: string) {
     setSelectedProviders((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -95,7 +131,7 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
           <span className="muted-label">PERSONAL & FEDERATED COLLECTIONS</span>
           <h1>Collections & Connectors</h1>
           <p>
-            Connect Zotero Desktop or Web libraries and discover scholarly literature across external academic providers.
+            Sync your local Zotero Desktop app (no key needed) OR connect your Zotero Cloud account, and search across OpenAlex, Crossref, Semantic Scholar &amp; Scopus.
           </p>
         </div>
         <div className="page-actions">
@@ -106,7 +142,7 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
       </div>
 
       {error && <div className="error-banner"><AlertCircle size={16} />{error}</div>}
-      {syncMessage && <div className="success-banner"><CheckCircle2 size={15} />Sync complete: <code>{syncMessage}</code></div>}
+      {syncMessage && <div className="success-banner"><CheckCircle2 size={15} />{syncMessage}</div>}
 
       <div className="view-grid-two">
         <section className="section-card">
@@ -123,43 +159,92 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
               <div className="mini-status-head">
                 <b>Zotero Desktop Local API (127.0.0.1:23119)</b>
                 <span className={zoteroStatus?.local.connected ? "badge-on" : "badge-off"}>
-                  {zoteroStatus?.local.connected ? "Connected" : "Offline"}
+                  {zoteroStatus?.local.connected ? "Connected" : "Not Running"}
                 </span>
               </div>
-              <small>{zoteroStatus?.local.message || "Checking local Zotero..."}</small>
+              <small>
+                {zoteroStatus?.local.connected
+                  ? "Zotero Desktop is running on this PC — zero login or key required!"
+                  : "If Zotero Desktop is installed & running on this PC (enable Local API in Zotero Settings ➔ Advanced), click Sync below."}
+              </small>
               <div className="btn-row">
                 <button className="primary-btn" disabled={!!busy} onClick={() => void handleZoteroSync("local", false)}>
-                  {busy === "local-meta" ? <LoaderCircle className="spin" size={13} /> : <FolderSync size={13} />} Sync Desktop Metadata
+                  {busy === "local-meta" ? <LoaderCircle className="spin" size={13} /> : <FolderSync size={13} />} Sync Desktop Library
                 </button>
                 <button className="secondary-btn" disabled={!!busy} onClick={() => void handleZoteroSync("local", true)}>
-                  {busy === "local-att" ? <LoaderCircle className="spin" size={13} /> : <BookMarked size={13} />} Sync PDF Attachments
+                  {busy === "local-att" ? <LoaderCircle className="spin" size={13} /> : <BookMarked size={13} />} Sync Desktop PDFs
                 </button>
               </div>
             </div>
 
             <div className="mini-status">
               <div className="mini-status-head">
-                <b>Zotero Web API (Cloud Account)</b>
+                <b>Zotero Web Account (Cloud Sync)</b>
                 <span className={zoteroStatus?.web.connected ? "badge-on" : "badge-off"}>
-                  {zoteroStatus?.web.connected ? "Connected" : zoteroStatus?.web.configured ? "Error" : "Key Needed"}
+                  {zoteroStatus?.web.connected ? "Connected" : zoteroStatus?.web.configured ? "Error" : "Not Connected"}
                 </span>
               </div>
-              <small>{zoteroStatus?.web.message || "Configure ZOTERO_USER_ID and ZOTERO_API_KEY in backend/.env"}</small>
-              <div className="btn-row">
-                <button className="secondary-btn" disabled={!!busy || !zoteroStatus?.web.configured} onClick={() => void handleZoteroSync("web", false)}>
-                  <Cloud size={13} /> Sync Web Library
-                </button>
-                <button className="secondary-btn" disabled={!!busy || !zoteroStatus?.web.configured} onClick={() => void handleZoteroSync("web", true)}>
-                  Sync Web PDFs
-                </button>
-              </div>
+              <small>
+                For security, Zotero blocks third-party email/password logins—sign in to zotero.org to generate a free private key (your User ID is detected automatically).
+              </small>
+
+              {!zoteroStatus?.web.connected && (
+                <div className="zot-connect-box">
+                  <div className="btn-row" style={{ justifyContent: "space-between" }}>
+                    <a
+                      className="link-btn"
+                      href="https://www.zotero.org/settings/keys/new?name=TVS+RiDE+Research+Assistant&library_access=1&write_access=0"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <KeyRound size={12} /> Get Free Zotero Key on zotero.org ↗
+                    </a>
+                  </div>
+                  <div className="inline-search-row">
+                    <input
+                      type="password"
+                      value={zotApiKey}
+                      onChange={(e) => setZotApiKey(e.target.value)}
+                      placeholder="Paste Zotero Private API Key..."
+                    />
+                  </div>
+                  <div className="inline-search-row">
+                    <input
+                      value={zotUserId}
+                      onChange={(e) => setZotUserId(e.target.value)}
+                      placeholder="Numeric User ID (optional — auto-detected)"
+                    />
+                    <button
+                      className="primary-btn"
+                      disabled={!!busy || zotApiKey.trim().length < 6}
+                      onClick={() => void handleConnectZotero()}
+                    >
+                      {busy === "zot-connect" ? <LoaderCircle className="spin" size={13} /> : <Cloud size={13} />} Connect
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {zoteroStatus?.web.connected && (
+                <div className="btn-row">
+                  <button className="primary-btn" disabled={!!busy} onClick={() => void handleZoteroSync("web", false)}>
+                    {busy === "web-meta" ? <LoaderCircle className="spin" size={13} /> : <Cloud size={13} />} Sync Web Library
+                  </button>
+                  <button className="secondary-btn" disabled={!!busy} onClick={() => void handleZoteroSync("web", true)}>
+                    {busy === "web-att" ? <LoaderCircle className="spin" size={13} /> : <BookMarked size={13} />} Sync Web PDFs
+                  </button>
+                  <button className="secondary-btn" disabled={!!busy} onClick={() => void handleDisconnectZotero()}>
+                    <LogOut size={12} /> Disconnect
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
           <h3 className="subhead">Zotero-Synced Papers ({zoteroPapers.length})</h3>
           {zoteroPapers.length === 0 ? (
             <p className="empty-state">
-              No Zotero items synced yet. Open Zotero Desktop (enable local API in Preferences ➔ Advanced) and click "Sync Desktop Metadata".
+              No Zotero items synced yet. Connect Zotero Cloud above or open Zotero Desktop and click "Sync Desktop Library".
             </p>
           ) : (
             <div className="document-list">
@@ -186,7 +271,7 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
             </div>
             <Globe size={18} color="#5f784b" />
           </div>
-          <p>Select scholarly providers to query in parallel (OpenAlex, Crossref, Semantic Scholar, and Scopus). Matching works are deduplicated by DOI, External ID, and Title+Year.</p>
+          <p>Select scholarly providers to query in parallel (OpenAlex, Crossref, Semantic Scholar, and Scopus). Matching works are deduplicated and indexed for Hybrid Search.</p>
 
           <div className="provider-chips">
             {sources.map((src) => {
