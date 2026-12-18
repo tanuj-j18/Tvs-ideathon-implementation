@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle, ArrowUpRight, CheckCircle2, Clock, Download,
-  FileSearch, LoaderCircle, RefreshCw, Search,
+  FileSearch, FolderOpen, LoaderCircle, RefreshCw, Search,
 } from "lucide-react";
 import {
-  downloadReport, getResearch, listHistory,
+  downloadReport, getResearch, listHistory, openSavedFilePath, isTauriRuntime,
   type HistoryItem, type ResearchStatus,
 } from "../services/api";
 
@@ -18,6 +18,7 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
   const [loading, setLoading] = useState(false);
   const [openingId, setOpeningId] = useState("");
   const [exportingKey, setExportingKey] = useState("");
+  const [savedPath, setSavedPath] = useState("");
   const [error, setError] = useState("");
 
   const fetchHistory = useCallback(async () => {
@@ -50,6 +51,21 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
     }
   }
 
+  async function handleExport(id: string, fmt: "pdf" | "docx" | "json") {
+    const key = `${id}-${fmt}`;
+    setExportingKey(key);
+    setError("");
+    setSavedPath("");
+    try {
+      const resultPath = await downloadReport(id, fmt);
+      setSavedPath(resultPath);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Export failed");
+    } finally {
+      setExportingKey("");
+    }
+  }
+
   const visible = items.filter((it) =>
     !filter.trim() || it.query.toLowerCase().includes(filter.trim().toLowerCase()),
   );
@@ -60,7 +76,7 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
         <div>
           <span className="muted-label">MILESTONE 6 · AUDITABLE SESSIONS</span>
           <h1>Research History</h1>
-          <p>Re-open any completed research run to inspect `[S1..S8]` evidence cards or export formatted reports.</p>
+          <p>Re-open any completed research run to inspect clickable `[S1..S8]` citations or download formatted PDF, DOCX, and JSON reports into your Downloads folder.</p>
         </div>
         <div className="page-actions">
           <button className="secondary-btn" onClick={() => void fetchHistory()} disabled={loading}>
@@ -70,6 +86,19 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
       </div>
 
       {error && <div className="error-banner"><AlertCircle size={16} />{error}</div>}
+      {savedPath && (
+        <div className="success-banner" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <CheckCircle2 size={15} />
+            Report saved to: <code>{savedPath}</code>
+          </span>
+          {isTauriRuntime() && (
+            <button type="button" className="tiny-btn" onClick={() => void openSavedFilePath(savedPath)}>
+              <FolderOpen size={12} /> Open File
+            </button>
+          )}
+        </div>
+      )}
 
       <section className="section-card">
         <div className="card-heading" style={{ gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
@@ -130,13 +159,7 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
                             key={fmt}
                             className="secondary-btn"
                             disabled={!!exportingKey}
-                            onClick={() => {
-                              setExportingKey(key);
-                              setError("");
-                              void downloadReport(item.id, fmt)
-                                .catch((e) => setError(e instanceof Error ? e.message : "Export failed"))
-                                .finally(() => setExportingKey(""));
-                            }}
+                            onClick={() => void handleExport(item.id, fmt)}
                           >
                             {exportingKey === key ? <LoaderCircle className="spin" size={12} /> : <Download size={12} />} {fmt.toUpperCase()}
                           </button>

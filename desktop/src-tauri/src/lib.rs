@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::Mutex;
 use tauri::{Manager, RunEvent};
@@ -35,6 +36,63 @@ fn get_backend_config(state: tauri::State<'_, SidecarState>) -> BackendConfig {
     }
 }
 
+#[tauri::command]
+fn save_export_file(app: tauri::AppHandle, filename: String, bytes: Vec<u8>) -> Result<String, String> {
+    let safe_name: String = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
+        .collect();
+    let final_name = if safe_name.trim().is_empty() {
+        "ride-export.bin".to_string()
+    } else {
+        safe_name.trim().to_string()
+    };
+
+    let base_dir: PathBuf = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_local_data_dir())
+        .map_err(|e| format!("Could not resolve Downloads directory: {e}"))?;
+    std::fs::create_dir_all(&base_dir).map_err(|e| format!("Failed creating folder: {e}"))?;
+
+    let mut target = base_dir.join(&final_name);
+    if target.exists() {
+        let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("ride-export");
+        let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(1);
+        let alt = if ext.is_empty() {
+            format!("{stem}-{stamp}")
+        } else {
+            format!("{stem}-{stamp}.{ext}")
+        };
+        target = base_dir.join(alt);
+    }
+
+    std::fs::write(&target, &bytes).map_err(|e| format!("Failed saving file: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_saved_file(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("Could not open file: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Unsupported OS".to_string())
+    }
+}
+
 fn generate_launch_token() -> String {
     let mut h1 = RandomState::new().build_hasher();
     let mut h2 = RandomState::new().build_hasher();
@@ -58,7 +116,6 @@ pub fn run() {
             let mut token = String::new();
             let mut spawned_child: Option<Child> = None;
 
-            // In bundled/release mode, locate sidecar ride-backend.exe beside the app executable.
             let exe_dir = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()));
@@ -84,7 +141,7 @@ pub fn run() {
                         .env("RIDE_DATA_DIR", data_dir);
 
                     #[cfg(windows)]
-                    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                    cmd.creation_flags(0x08000000);
 
                     if let Ok(child) = cmd.spawn() {
                         base_url = format!("http://127.0.0.1:{}/api/v1", port);
@@ -101,7 +158,12 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_version, get_backend_config])
+        .invoke_handler(tauri::generate_handler![
+            app_version,
+            get_backend_config,
+            save_export_file,
+            open_saved_file
+        ])
         .build(tauri::generate_context!())
         .expect("error while building TVS RiDE Research Assistant");
 

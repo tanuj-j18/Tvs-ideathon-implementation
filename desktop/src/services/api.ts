@@ -5,9 +5,13 @@ const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:
 type BackendConfig = { baseUrl: string; token: string };
 let cachedConfigPromise: Promise<BackendConfig> | null = null;
 
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
 export function getApiConfig(): Promise<BackendConfig> {
   if (!cachedConfigPromise) {
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    if (isTauriRuntime()) {
       cachedConfigPromise = invoke<BackendConfig>("get_backend_config").catch(() => ({
         baseUrl: DEFAULT_API_BASE,
         token: "",
@@ -39,19 +43,45 @@ export type HealthResponse = {
 };
 
 export type ResearchSource = {
-  label: string; title: string; source?: string; content: string;
-  page_number?: number | null; doi?: string | null; url?: string | null;
-  score?: number | null; paper_id?: number | null; document_id?: string | null;
+  label: string;
+  title: string;
+  source?: string;
+  content: string;
+  page_number?: number | null;
+  doi?: string | null;
+  url?: string | null;
+  score?: number | null;
+  paper_id?: number | null;
+  document_id?: string | null;
+  verification_type?: "verified_doi" | "verified_local_pdf" | "verified_url" | "indexed_record" | string;
+};
+
+export type CitationDetail = {
+  label: string;
+  exists_in_evidence: boolean;
+  provenance_verified: boolean;
+  provenance_type: string;
+  lexical_support_ratio: number;
 };
 
 export type ResearchResult = {
-  query: string; answer: string; synthesis_mode: string; papers_found: number;
-  papers_added: number; evidence_count: number; sources: ResearchSource[]; warnings: string[];
+  query: string;
+  answer: string;
+  synthesis_mode: string;
+  providers_used?: string[];
+  papers_found: number;
+  papers_added: number;
+  evidence_count: number;
+  sources: ResearchSource[];
+  warnings: string[];
   citation_validation?: {
     has_citations: boolean;
     references_used: string[];
     unknown_references: string[];
     all_references_valid: boolean;
+    verified_count?: number;
+    total_cited?: number;
+    citation_details?: CitationDetail[];
     validation_scope: string;
   };
 };
@@ -145,6 +175,41 @@ export type CredentialItem = {
   updated_at?: string | null;
 };
 
+export type ComparePaperGroup = {
+  paper: {
+    id?: number;
+    title: string;
+    doi?: string | null;
+    publication_year?: number | null;
+    venue?: string | null;
+    authors?: string | null;
+  };
+  evidence: Array<{ text: string; page?: number | null; score?: number | null }>;
+};
+
+export type BenchmarkResponse = {
+  query: string;
+  metrics: {
+    evidence_chunks: number;
+    doi_backed: number;
+    local_pdf_backed: number;
+    clickable_verified_sources: number;
+    verified_citations: number;
+    unknown_citations: number;
+    library_papers: number;
+    library_pdfs: number;
+    zotero_items: number;
+  };
+  comparison_rows: Array<{
+    criterion: string;
+    ride: string;
+    chatgpt: string;
+    research_rabbit: string;
+    winner: string;
+  }>;
+  advantages: string[];
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const { baseUrl, token } = await getApiConfig();
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
@@ -161,9 +226,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const checkBackendHealth = () => request<HealthResponse>("/health");
-export const createResearch = (query: string) => request<{ research_id: string; status: string }>("/research", {
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query }),
-});
+export const createResearch = (query: string, providers?: string[]) =>
+  request<{ research_id: string; status: string }>("/research", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(providers && providers.length > 0 ? { query, providers } : { query }),
+  });
 export const getResearch = (id: string) => request<ResearchStatus>(`/research/${id}`);
 export const listDocuments = () => request<{ documents: DocumentItem[] }>("/documents");
 export const uploadPdf = async (file: File) => {
@@ -179,6 +247,27 @@ export const listPapers = (q = "", limit = 100) => {
 
 export const keywordSearch = (q: string, limit = 15) =>
   request<{ query: string; results: KeywordHit[] }>(`/intelligence/keyword-search?q=${encodeURIComponent(q)}&limit=${limit}`);
+
+export const compareEvidence = (query: string, limit = 8) =>
+  request<{ query: string; papers: ComparePaperGroup[]; warnings: string[]; interpretation: string }>(
+    `/intelligence/compare?query=${encodeURIComponent(query)}&limit=${limit}`,
+    { method: "POST" },
+  );
+
+export const findGapCandidates = (query: string, limit = 12) =>
+  request<{
+    query: string;
+    candidate_count: number;
+    candidates: Array<{ source: string; paper_id?: number | null; page?: number | null; evidence_snippets: string[]; candidate_type: string }>;
+    warnings: string[];
+  }>(`/intelligence/gaps?query=${encodeURIComponent(query)}&limit=${limit}`, { method: "POST" });
+
+export const benchmarkTools = (params: { researchId?: string; query?: string }) => {
+  const qs = new URLSearchParams();
+  if (params.researchId) qs.set("research_id", params.researchId);
+  if (params.query) qs.set("query", params.query);
+  return request<BenchmarkResponse>(`/intelligence/benchmark?${qs.toString()}`, { method: "POST" });
+};
 
 export const listHistory = (limit = 100) => request<{ items: HistoryItem[] }>(`/history?limit=${limit}`);
 export const getSettings = () => request<{ settings: SettingRow[] }>("/settings");
@@ -218,7 +307,7 @@ export const searchSources = (query: string, providers: string[], limit = 10) =>
     body: JSON.stringify({ query, providers, limit }),
   });
 
-export async function downloadReport(researchId: string, format: "pdf" | "docx" | "json"): Promise<void> {
+export async function downloadReport(researchId: string, format: "pdf" | "docx" | "json"): Promise<string> {
   const { baseUrl, token } = await getApiConfig();
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const response = await fetch(`${baseUrl}/reports/${researchId}/export?format=${format}`, { method: "POST", headers });
@@ -227,15 +316,53 @@ export async function downloadReport(researchId: string, format: "pdf" | "docx" 
     try { const body = await response.json(); detail = body.detail ?? detail; } catch { /* ignore */ }
     throw new Error(detail);
   }
-  const blob = await response.blob();
+  const filename = `ride-report-${researchId.slice(0, 8)}.${format}`;
+  const buffer = await response.arrayBuffer();
+  if (isTauriRuntime()) {
+    return invoke<string>("save_export_file", {
+      filename,
+      bytes: Array.from(new Uint8Array(buffer)),
+    });
+  }
+  const blob = new Blob([buffer]);
   const url = window.URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `ride-report-${researchId.slice(0, 8)}.${format}`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
   window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
+export async function openLocalDocumentPdf(documentId: string, filename?: string): Promise<string | null> {
+  const { baseUrl, token } = await getApiConfig();
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const response = await fetch(`${baseUrl}/documents/${encodeURIComponent(documentId)}/file`, { headers });
+  if (!response.ok) {
+    throw new Error(`Could not load source PDF (${response.status})`);
+  }
+  const buffer = await response.arrayBuffer();
+  const safeName = filename || `source-${documentId.slice(0, 8)}.pdf`;
+  if (isTauriRuntime()) {
+    const saved = await invoke<string>("save_export_file", {
+      filename: safeName,
+      bytes: Array.from(new Uint8Array(buffer)),
+    });
+    await invoke("open_saved_file", { path: saved });
+    return saved;
+  }
+  const blob = new Blob([buffer], { type: "application/pdf" });
+  const url = window.URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener,noreferrer");
+  return null;
+}
+
+export async function openSavedFilePath(path: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("open_saved_file", { path });
+  }
 }
 
 export const getCredentials = () => request<{ credentials: CredentialItem[] }>("/credentials");
