@@ -1,13 +1,32 @@
+import os
+import sys
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
+
+def _default_data_root() -> Path:
+    override = os.environ.get("RIDE_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    if getattr(sys, "frozen", False):
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(local_app) / "TVS RiDE Research Assistant"
+    return BACKEND_ROOT
+
+
+_DATA_ROOT = _default_data_root()
+_DEFAULT_DB = str((_DATA_ROOT / "data" / "ride_research.sqlite3") if _DATA_ROOT != BACKEND_ROOT else (BACKEND_ROOT / "data" / "ride_research.sqlite3"))
+_DEFAULT_STORAGE = str(_DATA_ROOT / "storage")
+
+
 class Settings(BaseSettings):
     app_name: str = "TVS RiDE Research Assistant API"
     api_prefix: str = "/api/v1"
-    database_path: str = str(BACKEND_ROOT / "data" / "ride_research.sqlite3")
-    storage_path: str = str(BACKEND_ROOT / "storage")
+    api_token: str | None = os.environ.get("RIDE_API_TOKEN") or None
+    database_path: str = _DEFAULT_DB
+    storage_path: str = _DEFAULT_STORAGE
     openalex_api_key: str | None = None
     openalex_mailto: str | None = None
     openalex_per_page: int = 10
@@ -44,5 +63,6 @@ class Settings(BaseSettings):
     @property
     def faiss_dir(self) -> Path:
         return self.storage_dir / "faiss"
+
 
 settings = Settings()

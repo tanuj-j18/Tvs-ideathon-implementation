@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.api.health import router as health_router
 from app.api.research import router as research_router
 from app.api.documents import router as documents_router
@@ -18,16 +19,34 @@ async def lifespan(_: FastAPI):
     apply_runtime_credentials()
     yield
 
-app = FastAPI(title=settings.app_name, version="0.6.0", lifespan=lifespan)
-# Development origins only. Production Tauri packaging should replace this with
-# the exact Tauri origin and the per-launch backend token handshake.
+app = FastAPI(title=settings.app_name, version="0.7.0", lifespan=lifespan)
+
+# When launched as a Tauri sidecar with RIDE_API_TOKEN, lock origins & require per-launch Bearer token.
+_SIDECAR_ORIGINS = [
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "http://127.0.0.1:1420",
+    "http://localhost:1420",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_SIDECAR_ORIGINS if settings.api_token else ["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def verify_sidecar_token(request: Request, call_next):
+    if settings.api_token and request.method != "OPTIONS" and request.url.path.startswith(settings.api_prefix):
+        auth = request.headers.get("Authorization", "")
+        if auth != f"Bearer {settings.api_token}":
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized local sidecar request"})
+    return await call_next(request)
+
+
 app.include_router(health_router, prefix=settings.api_prefix)
 app.include_router(research_router, prefix=settings.api_prefix)
 app.include_router(documents_router, prefix=settings.api_prefix)
