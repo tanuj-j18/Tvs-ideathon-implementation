@@ -8,4 +8,8 @@ dist/
 target/
 backend/data/*.sqlite3*
 backend/storage/
+backend/build/
+backend/dist/
+*.spec
 desktop/tsconfig.tsbuildinfo
+desktop/src-tauri/binaries/
