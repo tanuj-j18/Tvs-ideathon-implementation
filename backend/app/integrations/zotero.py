@@ -138,8 +138,10 @@ def sync_library(library: str = "local", limit: int = 1000) -> dict:
 
 def list_zotero_papers(limit: int = 100) -> list[dict]:
     with get_connection() as db:
-        rows = db.execute("""SELECT p.id,p.title,p.abstract,p.doi,p.publication_year,p.authors,p.venue,p.landing_page_url,
-                            z.library_type,z.item_key,z.item_type,z.item_version
+        rows = db.execute("""SELECT p.id,p.title,p.abstract,p.doi,p.publication_year,p.authors,p.venue,
+                            COALESCE(NULLIF(p.landing_page_url,''), NULLIF(p.open_access_url,''),
+                                     CASE WHEN p.doi IS NOT NULL AND p.doi <> '' THEN 'https://doi.org/' || p.doi ELSE NULL END) AS landing_page_url,
+                            p.open_access_url, z.library_type,z.item_key,z.item_type,z.item_version
                             FROM zotero_items z JOIN papers p ON p.id=z.paper_id
                             ORDER BY p.title COLLATE NOCASE LIMIT ?""", (limit,)).fetchall()
     return [dict(row) for row in rows]
