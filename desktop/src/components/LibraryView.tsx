@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
   AlertCircle, BookOpen, CheckCircle2, ExternalLink, FileText, FileUp,
-  LoaderCircle, RefreshCw, Search, Sparkles,
+  LoaderCircle, RefreshCw, Search, Sparkles, Trash2,
 } from "lucide-react";
 import {
-  keywordSearch, listPapers,
+  keywordSearch, listPapers, openExternalUrl, openLocalDocumentPdf, resolvePaperUrl,
   type DocumentItem, type HealthResponse, type KeywordHit, type PaperItem,
 } from "../services/api";
 
@@ -13,7 +13,9 @@ type LibraryViewProps = {
   documents: DocumentItem[];
   health: HealthResponse | null;
   uploading: boolean;
+  deletingDocId: string | null;
   onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
+  onDeleteDocument: (doc: DocumentItem) => Promise<void>;
   onRefresh: () => Promise<void>;
   onAskQuestion: (query: string) => void;
 };
@@ -33,7 +35,9 @@ export default function LibraryView({
   documents,
   health,
   uploading,
+  deletingDocId,
   onUpload,
+  onDeleteDocument,
   onRefresh,
   onAskQuestion,
 }: LibraryViewProps) {
@@ -121,7 +125,7 @@ export default function LibraryView({
           {documents.length === 0 ? (
             <p className="empty-state">No PDFs uploaded yet. Click "Add PDF" above to index local papers.</p>
           ) : (
-            <div className="document-list">
+            <div className="document-list scrollable-docs">
               {documents.map((doc) => (
                 <div className="document-item" key={doc.id}>
                   <div>
@@ -129,11 +133,30 @@ export default function LibraryView({
                     <small>{doc.page_count} pages · {doc.extraction_method || "Processing"}</small>
                     {doc.error && <small className="doc-error">{doc.error}</small>}
                   </div>
-                  <span className={`doc-status ${doc.status}`}>
-                    {doc.status === "ready" ? <CheckCircle2 size={13} /> :
-                     doc.status === "queued" || doc.status === "processing" ? <LoaderCircle className="spin" size={13} /> :
-                     <AlertCircle size={13} />} {doc.status}
-                  </span>
+                  <div className="doc-row-right">
+                    <span className={`doc-status ${doc.status}`}>
+                      {doc.status === "ready" ? <CheckCircle2 size={13} /> :
+                       doc.status === "queued" || doc.status === "processing" ? <LoaderCircle className="spin" size={13} /> :
+                       <AlertCircle size={13} />} {doc.status}
+                    </span>
+                    <button
+                      type="button"
+                      className="doc-action-btn"
+                      title="Open PDF"
+                      onClick={() => void openLocalDocumentPdf(doc.id, doc.filename).catch((e) => setError(e instanceof Error ? e.message : "Could not open PDF"))}
+                    >
+                      <FileText size={11} /> View
+                    </button>
+                    <button
+                      type="button"
+                      className="doc-action-btn danger"
+                      title="Remove PDF"
+                      disabled={deletingDocId === doc.id}
+                      onClick={() => void onDeleteDocument(doc).then(() => fetchPapers(filterText)).catch((e) => setError(e instanceof Error ? e.message : "Delete failed"))}
+                    >
+                      {deletingDocId === doc.id ? <LoaderCircle className="spin" size={11} /> : <Trash2 size={11} />} Remove
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
