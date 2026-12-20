@@ -56,7 +56,7 @@ def get_settings():
 
 @router.patch("/settings")
 def patch_settings(payload:dict):
-    allowed={"default_top_k","default_sources","privacy_cloud_enabled","last_export_format"}
+    allowed={"default_top_k","default_sources","privacy_cloud_enabled","last_export_format","theme"}
     unknown=set(payload)-allowed
     if unknown: raise HTTPException(400,detail=f"Unsupported settings: {', '.join(sorted(unknown))}")
     with get_connection() as db:
