@@ -93,6 +93,27 @@ fn open_saved_file(path: String) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let clean = url.trim().to_string();
+    if !(clean.starts_with("https://") || clean.starts_with("http://")) {
+        return Err("Only http/https URLs are supported".to_string());
+    }
+    #[cfg(windows)]
+    {
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &clean])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("Could not open browser: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Unsupported OS".to_string())
+    }
+}
+
 fn generate_launch_token() -> String {
     let mut h1 = RandomState::new().build_hasher();
     let mut h2 = RandomState::new().build_hasher();
@@ -162,7 +183,8 @@ pub fn run() {
             app_version,
             get_backend_config,
             save_export_file,
-            open_saved_file
+            open_saved_file,
+            open_external_url
         ])
         .build(tauri::generate_context!())
         .expect("error while building TVS RiDE Research Assistant");
