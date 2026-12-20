@@ -214,23 +214,23 @@ export default function App() {
         <div className="brand"><div className="brand-mark">R</div><div><strong>RiDE</strong><span>Research Assistant</span></div></div>
         <div className="workspace-label">WORKSPACE</div>
         <nav>
-          <button type="button" className={`nav-item ${activeTab === "research" ? "active" : ""}`} onClick={() => setActiveTab("research")}>
+          <button type="button" title="Research" className={`nav-item ${activeTab === "research" ? "active" : ""}`} onClick={() => setActiveTab("research")}>
             <Search size={17} /> Research
           </button>
-          <button type="button" className={`nav-item ${activeTab === "library" ? "active" : ""}`} onClick={() => setActiveTab("library")}>
+          <button type="button" title="My Library" className={`nav-item ${activeTab === "library" ? "active" : ""}`} onClick={() => setActiveTab("library")}>
             <BookOpen size={17} /> My Library
           </button>
-          <button type="button" className={`nav-item ${activeTab === "collections" ? "active" : ""}`} onClick={() => setActiveTab("collections")}>
+          <button type="button" title="Collections" className={`nav-item ${activeTab === "collections" ? "active" : ""}`} onClick={() => setActiveTab("collections")}>
             <FolderOpen size={17} /> Collections
           </button>
-          <button type="button" className={`nav-item ${activeTab === "history" ? "active" : ""}`} onClick={() => setActiveTab("history")}>
+          <button type="button" title="Research History" className={`nav-item ${activeTab === "history" ? "active" : ""}`} onClick={() => setActiveTab("history")}>
             <FileSearch size={17} /> Research History
+          </button>
+          <button type="button" title="Settings" className={`nav-item ${activeTab === "settings" ? "active" : ""}`} onClick={() => setActiveTab("settings")}>
+            <Settings2 size={17} /> Settings
           </button>
         </nav>
         <div className="sidebar-bottom">
-          <button type="button" className={`nav-item ${activeTab === "settings" ? "active" : ""}`} onClick={() => setActiveTab("settings")}>
-            <Settings2 size={17} /> Settings
-          </button>
           <div className="privacy-note">
             <ShieldCheck size={16} />
             <span>PDFs and indexed text stay on this computer. Text is sent to cloud providers only when cloud features are configured.</span>
