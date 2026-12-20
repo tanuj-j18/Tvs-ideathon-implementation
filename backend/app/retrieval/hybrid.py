@@ -13,7 +13,7 @@ def _keyword_hits(query: str, top_k: int) -> list[dict]:
         try:
             rows = db.execute(
                 """SELECT c.id AS chunk_id,c.content,c.source_label,c.paper_id,c.document_id,
-                          c.page_number,p.title,p.doi,p.landing_page_url,
+                          c.page_number,p.title,p.doi,p.landing_page_url,p.open_access_url,
                           bm25(chunks_fts) AS keyword_rank
                    FROM chunks_fts f JOIN document_chunks c ON c.id=f.chunk_id
                    LEFT JOIN papers p ON p.id=c.paper_id

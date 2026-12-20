@@ -10,7 +10,8 @@ def search_profile(profile_id: str, query_vector: np.ndarray, top_k: int) -> lis
     with get_connection() as db:
         rows = db.execute("""SELECT ce.id AS vector_id, ce.vector, dc.id AS chunk_id,
                             dc.content, dc.page_number, dc.section, dc.source_label,
-                            dc.paper_id, dc.document_id, p.title
+                            dc.paper_id, dc.document_id, p.title, p.doi,
+                            p.landing_page_url, p.open_access_url
                             FROM chunk_embeddings ce
                             JOIN document_chunks dc ON dc.id=ce.chunk_id
                             LEFT JOIN papers p ON p.id=dc.paper_id
