@@ -51,7 +51,10 @@ async def search_scopus(query:str,limit:int=10):
     for x in entries:
         title=x.get("dc:title")
         if not title: continue
-        out.append({"source_name":"scopus","external_id":x.get("eid"),"title":title,"abstract":x.get("dc:description"),"doi":_clean_doi(x.get("prism:doi")),"publication_year":int(x["prism:coverDate"][:4]) if x.get("prism:coverDate","")[:4].isdigit() else None,"authors":x.get("dc:creator"),"venue":x.get("prism:publicationName"),"landing_page_url":(x.get("prism:url") or None),"open_access_url":None})
+        doi = _clean_doi(x.get("prism:doi"))
+        scopus_web = next((lnk.get("@href") for lnk in (x.get("link") or []) if lnk.get("@ref") == "scopus" and lnk.get("@href")), None)
+        landing = scopus_web or (f"https://doi.org/{doi}" if doi else None)
+        out.append({"source_name":"scopus","external_id":x.get("eid"),"title":title,"abstract":x.get("dc:description"),"doi":doi,"publication_year":int(x["prism:coverDate"][:4]) if x.get("prism:coverDate","")[:4].isdigit() else None,"authors":x.get("dc:creator"),"venue":x.get("prism:publicationName"),"landing_page_url":landing,"open_access_url":None})
     return out
 
 async def search_web(query:str,limit:int=8):
