@@ -147,6 +147,19 @@ def list_zotero_papers(limit: int = 100) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _download_zotero_file(client: httpx.Client, url: str) -> httpx.Response:
+    """Fetch a Zotero attachment file, following S3 redirects without leaking Zotero-API-Key."""
+    response = client.get(url, follow_redirects=False)
+    if response.status_code in (301, 302, 303, 307, 308):
+        redirect_url = response.headers.get("location")
+        if not redirect_url:
+            raise ValueError("Zotero redirect missing Location header")
+        with httpx.Client(timeout=httpx.Timeout(60.0, connect=8.0), follow_redirects=True) as dl_client:
+            response = dl_client.get(redirect_url)
+    response.raise_for_status()
+    return response
+
+
 def sync_pdf_attachments(library: str = "local", limit: int = 1000) -> dict:
     """Download available PDF attachments from Zotero into RiDE's normal ingest queue.
 
@@ -165,34 +178,52 @@ def sync_pdf_attachments(library: str = "local", limit: int = 1000) -> dict:
     headers = {} if library == "local" else {"Zotero-API-Key": settings.zotero_api_key, "Zotero-API-Version": "3"}
     library_path = "/users/0" if library == "local" else f"/users/{settings.zotero_user_id}"
     queued = skipped = failed = 0
-    with httpx.Client(timeout=TIMEOUT, headers=headers) as client:
+    queued_ids: list[str] = []
+    with httpx.Client(timeout=httpx.Timeout(60.0, connect=8.0), headers=headers) as client:
         start = 0
         while start < limit:
-            size = min(100, limit-start)
-            response = client.get(f"{base}{library_path}/items", params={"format":"json","limit":size,"start":start,"itemType":"attachment"})
-            response.raise_for_status(); batch=response.json()
-            if not batch: break
+            size = min(100, limit - start)
+            response = client.get(f"{base}{library_path}/items", params={"format": "json", "limit": size, "start": start, "itemType": "attachment"})
+            response.raise_for_status()
+            batch = response.json()
+            if not batch:
+                break
             for item in batch:
-                data=item.get("data") or item; key=item.get("key") or data.get("key")
-                if not key or data.get("contentType") != "application/pdf":
-                    skipped += 1; continue
-                parent_key=data.get("parentItem")
+                data = item.get("data") or item
+                key = item.get("key") or data.get("key")
+                raw_filename = (data.get("filename") or "").strip()
+                content_type = (data.get("contentType") or "").lower()
+                is_pdf = content_type in {"application/pdf", "application/x-pdf"} or raw_filename.lower().endswith(".pdf")
+                if not key or not is_pdf:
+                    skipped += 1
+                    continue
+                clean_name = Path((raw_filename or f"{key}.pdf").replace("\\", "/")).name or f"{key}.pdf"
+                if not clean_name.lower().endswith(".pdf"):
+                    clean_name = f"{clean_name}.pdf"
+                parent_key = data.get("parentItem")
                 with get_connection() as db:
-                    exists=db.execute("SELECT 1 FROM documents WHERE filename=? AND status IN ('queued','processing','ready')",(data.get("filename") or f"{key}.pdf",)).fetchone()
-                if exists: skipped += 1; continue
+                    exists = db.execute("SELECT 1 FROM documents WHERE filename=? AND status IN ('queued','processing','ready')", (clean_name,)).fetchone()
+                if exists:
+                    skipped += 1
+                    continue
                 try:
-                    file_response=client.get(f"{base}{library_path}/items/{key}/file")
-                    file_response.raise_for_status(); content=file_response.content
+                    file_response = _download_zotero_file(client, f"{base}{library_path}/items/{key}/file")
+                    content = file_response.content
                     if not content.startswith(b"%PDF"):
-                        failed += 1; continue
-                    doc_id=str(uuid.uuid4()); filename=Path((data.get("filename") or f"{key}.pdf").replace("\\","/")).name
-                    target=settings.upload_dir/f"{doc_id}.pdf"; target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(content)
+                        failed += 1
+                        continue
+                    doc_id = str(uuid.uuid4())
+                    target = settings.upload_dir / f"{doc_id}.pdf"
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
                     with get_connection() as db:
-                        paper_row=db.execute("SELECT paper_id FROM zotero_items WHERE library_type=? AND item_key=?",(library,parent_key)).fetchone() if parent_key else None
-                        db.execute("INSERT INTO documents(id,filename,stored_path,paper_id,status) VALUES(?,?,?,?, 'queued')",(doc_id,filename,str(target),paper_row["paper_id"] if paper_row else None))
+                        paper_row = db.execute("SELECT paper_id FROM zotero_items WHERE library_type=? AND item_key=?", (library, parent_key)).fetchone() if parent_key else None
+                        db.execute("INSERT INTO documents(id,filename,stored_path,paper_id,status) VALUES(?,?,?,?,'queued')", (doc_id, clean_name, str(target), paper_row["paper_id"] if paper_row else None))
                     queued += 1
+                    queued_ids.append(doc_id)
                 except Exception:
                     failed += 1
-            if len(batch)<size: break
+            if len(batch) < size:
+                break
             start += len(batch)
-    return {"library":library,"pdfs_queued":queued,"skipped":skipped,"failed":failed}
+    return {"library": library, "pdfs_queued": queued, "skipped": skipped, "failed": failed, "document_ids": queued_ids}
