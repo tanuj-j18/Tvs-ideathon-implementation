@@ -3,7 +3,7 @@ import type { ChangeEvent } from "react";
 import {
   Activity, BookOpen, CheckCircle2, Download, ExternalLink, FileSearch, FileText, FileUp,
   FolderOpen, GitCompareArrows, KeyRound, LoaderCircle, RefreshCw, Search, Settings2,
-  ShieldCheck, AlertCircle,
+  ShieldCheck, AlertCircle, Trash2,
 } from "lucide-react";
 import ResearchTools from "./components/ResearchTools";
 import LibraryView from "./components/LibraryView";
@@ -13,11 +13,13 @@ import SettingsView from "./components/SettingsView";
 import MarkdownAnswer from "./components/MarkdownAnswer";
 import BenchmarkMatrix from "./components/BenchmarkMatrix";
 import {
-  benchmarkTools, checkBackendHealth, compareEvidence, createResearch, downloadReport,
-  getResearch, isTauriRuntime, listDocuments, openLocalDocumentPdf, openSavedFilePath, uploadPdf,
+  benchmarkTools, checkBackendHealth, compareEvidence, createResearch, deleteDocument,
+  downloadReport, getResearch, isTauriRuntime, listDocuments, openExternalUrl,
+  openLocalDocumentPdf, openSavedFilePath, resolvePaperUrl, uploadPdf,
   type BenchmarkResponse, type ComparePaperGroup, type DocumentItem,
   type HealthResponse, type ResearchStatus,
 } from "./services/api";
+
 
 type ConnectionState = "checking" | "connected" | "offline";
 type ActiveTab = "research" | "library" | "collections" | "history" | "settings";
@@ -51,6 +53,7 @@ export default function App() {
   const [exportSavedPath, setExportSavedPath] = useState("");
   const [exportingFmt, setExportingFmt] = useState("");
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -144,6 +147,20 @@ export default function App() {
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "PDF upload failed"); }
     finally { setUploading(false); }
+  }
+
+  async function handleDeleteDocument(doc: DocumentItem) {
+    if (deletingDocId) return;
+    setDeletingDocId(doc.id);
+    setError("");
+    try {
+      await deleteDocument(doc.id);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `Could not remove ${doc.filename}`);
+    } finally {
+      setDeletingDocId(null);
+    }
   }
 
   async function handleRunBenchmark() {
@@ -302,7 +319,7 @@ export default function App() {
                 <MarkdownAnswer content={research.result.answer} sources={research.result.sources} onCiteClick={jumpToCitation} />
                 <h3 className="sources-title">Traceable verified citations (click any paper or PDF to verify)</h3>
                 <div className="evidence-list">{research.result.sources.map((source) => {
-                  const verifyUrl = source.url || (source.doi ? `https://doi.org/${source.doi}` : null);
+                  const verifyUrl = resolvePaperUrl(source);
                   const badgeLabel =
                     source.verification_type === "verified_doi" ? "Verified DOI" :
                     source.verification_type === "verified_local_pdf" ? "Verified Local PDF" :
@@ -323,9 +340,14 @@ export default function App() {
                         </div>
                         <div className="catalog-actions">
                           {verifyUrl && (
-                            <a className="secondary-btn" style={{ textDecoration: "none", fontSize: 11, padding: "5px 9px" }} href={verifyUrl} target="_blank" rel="noreferrer">
+                            <button
+                              type="button"
+                              className="secondary-btn"
+                              style={{ fontSize: 11, padding: "5px 9px" }}
+                              onClick={() => void openExternalUrl(verifyUrl).catch((e) => setError(e instanceof Error ? e.message : "Could not open paper link"))}
+                            >
                               <ExternalLink size={12} /> Open Paper
-                            </a>
+                            </button>
                           )}
                           {source.document_id && (
                             <button
@@ -354,7 +376,41 @@ export default function App() {
                 <p>Upload papers to extract text, run OCR on scanned pages when available, and index their passages for semantic retrieval.</p>
                 <div className="source-row"><div className="source-icon openalex">O</div><div><b>OpenAlex &amp; Crossref</b><span>Scholarly metadata and abstracts</span></div><span className="source-status">Available</span></div>
                 <div className="source-row"><div className="source-icon pdf">PDF</div><div><b>Local PDF library</b><span>{health?.library?.documents ?? 0} uploaded documents · {health?.library?.chunks ?? 0} chunks</span></div><span className="source-status">{health?.library?.vectors ?? 0} vectors</span></div>
-                {documents.length > 0 && <div className="document-list">{documents.slice(0, 5).map((doc) => <div className="document-item" key={doc.id}><div><b>{doc.filename}</b><small>{doc.page_count} pages · {doc.extraction_method || "Processing"}</small>{doc.error && <small className="doc-error">{doc.error}</small>}</div><span className={`doc-status ${doc.status}`}>{doc.status === "ready" ? <CheckCircle2 size={13} /> : doc.status === "queued" || doc.status === "processing" ? <LoaderCircle className="spin" size={13} /> : <AlertCircle size={13} />} {doc.status}</span></div>)}</div>}
+                {documents.length > 0 && (
+                  <div className="document-list scrollable-docs">
+                    {documents.map((doc) => (
+                      <div className="document-item" key={doc.id}>
+                        <div>
+                          <b>{doc.filename}</b>
+                          <small>{doc.page_count} pages · {doc.extraction_method || "Processing"}</small>
+                          {doc.error && <small className="doc-error">{doc.error}</small>}
+                        </div>
+                        <div className="doc-row-right">
+                          <span className={`doc-status ${doc.status}`}>
+                            {doc.status === "ready" ? <CheckCircle2 size={13} /> : doc.status === "queued" || doc.status === "processing" ? <LoaderCircle className="spin" size={13} /> : <AlertCircle size={13} />} {doc.status}
+                          </span>
+                          <button
+                            type="button"
+                            className="doc-action-btn"
+                            title="Open PDF"
+                            onClick={() => void openLocalDocumentPdf(doc.id, doc.filename).catch((e) => setError(e instanceof Error ? e.message : "Could not open PDF"))}
+                          >
+                            <FileText size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="doc-action-btn danger"
+                            title={`Remove ${doc.filename}`}
+                            disabled={deletingDocId === doc.id}
+                            onClick={() => void handleDeleteDocument(doc)}
+                          >
+                            {deletingDocId === doc.id ? <LoaderCircle className="spin" size={11} /> : <Trash2 size={11} />}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {documents.length > 0 && (
                   <button type="button" className="text-link-btn" onClick={() => setActiveTab("library")}>
                     View full library &amp; {health?.library?.papers ?? 0} papers →
@@ -380,14 +436,22 @@ export default function App() {
             documents={documents}
             health={health}
             uploading={uploading}
+            deletingDocId={deletingDocId}
             onUpload={handleUpload}
+            onDeleteDocument={handleDeleteDocument}
             onRefresh={refresh}
             onAskQuestion={(q) => void runResearchQuery(q)}
           />
         )}
 
         {activeTab === "collections" && (
-          <CollectionsView onLibraryChanged={refresh} onOpenSettings={() => setActiveTab("settings")} />
+          <CollectionsView
+            documents={documents}
+            deletingDocId={deletingDocId}
+            onDeleteDocument={handleDeleteDocument}
+            onLibraryChanged={refresh}
+            onOpenSettings={() => setActiveTab("settings")}
+          />
         )}
 
         {activeTab === "history" && (
