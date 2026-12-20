@@ -15,7 +15,7 @@ def test_new_milestone_routes_and_migrations():
         assert source_ids == ['openalex', 'crossref', 'semantic_scholar', 'scopus']
         assert client.get('/api/v1/history').status_code == 200
         assert client.get('/api/v1/settings').status_code == 200
-        assert client.patch('/api/v1/settings', json={'default_top_k': 12}).status_code == 200
+        assert client.patch('/api/v1/settings', json={'default_top_k': 12, 'theme': 'dark'}).status_code == 200
         assert client.get('/api/v1/credentials').status_code == 200
         assert client.get('/api/v1/intelligence/keyword-search', params={'q':'leukemia'}).status_code == 200
         assert client.post('/api/v1/intelligence/compare', params={'query':'blood cancer detection'}).status_code == 200
