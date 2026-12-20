@@ -234,6 +234,8 @@ export const createResearch = (query: string, providers?: string[]) =>
   });
 export const getResearch = (id: string) => request<ResearchStatus>(`/research/${id}`);
 export const listDocuments = () => request<{ documents: DocumentItem[] }>("/documents");
+export const deleteDocument = (documentId: string) =>
+  request<{ deleted: string; filename: string }>(`/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
 export const uploadPdf = async (file: File) => {
   const body = new FormData(); body.append("file", file);
   return request<{ document_id: string; filename: string; status: string }>("/documents/upload", { method: "POST", body });
