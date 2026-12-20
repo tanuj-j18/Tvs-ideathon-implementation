@@ -191,16 +191,37 @@ export default function LibraryView({
               {kwHits.length === 0 ? (
                 <p className="empty-state">No chunks matched "{kwQuery}".</p>
               ) : (
-                kwHits.map((hit) => (
-                  <article className="evidence-card" key={hit.chunk_id}>
-                    <div className="evidence-top">
-                      <b>{hit.title || hit.source_label}</b>
-                      <small>{hit.page_number ? `Page ${hit.page_number}` : "Abstract"}</small>
-                    </div>
-                    <p>{hit.content.slice(0, 260)}{hit.content.length > 260 ? "..." : ""}</p>
-                    <small>{hit.source_label}{hit.doi ? ` · DOI: ${hit.doi}` : ""}</small>
-                  </article>
-                ))
+                kwHits.map((hit) => {
+                  const hitUrl = resolvePaperUrl({ doi: hit.doi });
+                  return (
+                    <article className="evidence-card" key={hit.chunk_id}>
+                      <div className="evidence-top">
+                        <b>{hit.title || hit.source_label}</b>
+                        <small>{hit.page_number ? `Page ${hit.page_number}` : "Abstract"}</small>
+                      </div>
+                      <p>{hit.content.slice(0, 260)}{hit.content.length > 260 ? "..." : ""}</p>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <small>{hit.source_label}{hit.doi ? ` · DOI: ${hit.doi}` : ""}</small>
+                        <div className="doc-row-right">
+                          {hitUrl && (
+                            <button type="button" className="link-btn" onClick={() => void openExternalUrl(hitUrl)}>
+                              <ExternalLink size={11} /> Open Paper
+                            </button>
+                          )}
+                          {hit.document_id && (
+                            <button
+                              type="button"
+                              className="doc-action-btn"
+                              onClick={() => void openLocalDocumentPdf(hit.document_id!, `${hit.title || "document"}.pdf`).catch((e) => setError(e instanceof Error ? e.message : "Could not open PDF"))}
+                            >
+                              <FileText size={11} /> View PDF
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
               )}
             </div>
           )}
@@ -232,6 +253,7 @@ export default function LibraryView({
           <div className="catalog-list">
             {papers.map((paper) => {
               const authors = formatAuthors(paper.authors);
+              const paperUrl = resolvePaperUrl(paper);
               return (
                 <article className="catalog-card" key={paper.id}>
                   <div className="catalog-top">
@@ -250,10 +272,10 @@ export default function LibraryView({
                   <div className="catalog-footer">
                     <span className="muted-tiny">{paper.doi ? `DOI: ${paper.doi}` : "No DOI"}</span>
                     <div className="catalog-actions">
-                      {paper.landing_page_url && (
-                        <a className="link-btn" href={paper.landing_page_url} target="_blank" rel="noreferrer">
-                          <ExternalLink size={12} /> Open Source
-                        </a>
+                      {paperUrl && (
+                        <button type="button" className="link-btn" onClick={() => void openExternalUrl(paperUrl)}>
+                          <ExternalLink size={12} /> Open Paper
+                        </button>
                       )}
                       <button
                         className="tiny-btn"
