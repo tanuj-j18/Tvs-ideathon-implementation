@@ -95,3 +95,62 @@ def test_sidecar_bearer_token_enforcement(monkeypatch):
         assert bad_auth.status_code == 401
         good_auth = client.get('/api/v1/health', headers={'Authorization': 'Bearer unit-test-secret-token'})
         assert good_auth.status_code == 200
+
+
+def test_zotero_pdf_redirect_sync_and_url_sanitization(tmp_path, monkeypatch):
+    from app.core.config import settings
+    from app.integrations import zotero as zot
+    from app.services.research import _resolve_browser_url
+
+    assert _resolve_browser_url("https://api.openalex.org/works/W123", None, "10.1000/xyz") == "https://doi.org/10.1000/xyz"
+    assert _resolve_browser_url("https://api.openalex.org/works/W123", None, None) == "https://openalex.org/works/W123"
+    assert _resolve_browser_url("https://api.elsevier.com/content/abstract/scopus_id/1", None, "10.1016/j.test") == "https://doi.org/10.1016/j.test"
+
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "zot.sqlite3"))
+    monkeypatch.setattr(settings, "storage_path", str(tmp_path / "storage"))
+
+    class FakeResp:
+        def __init__(self, status_code=200, json_data=None, content=b"", headers=None):
+            self.status_code = status_code
+            self._json = json_data
+            self.content = content
+            self.headers = headers or {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self):
+            return self._json
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, params=None, follow_redirects=False):
+            if url.endswith("/items"):
+                return FakeResp(200, json_data=[{
+                    "key": "ATT1",
+                    "data": {"key": "ATT1", "itemType": "attachment", "contentType": "application/pdf", "filename": "demo.pdf"},
+                }])
+            if url.endswith("/items/ATT1/file"):
+                return FakeResp(302, content=b"", headers={"location": "https://s3.example.com/signed.pdf"})
+            if url == "https://s3.example.com/signed.pdf":
+                return FakeResp(200, content=b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF")
+            return FakeResp(404)
+
+    with TestClient(app) as client:
+        monkeypatch.setattr(settings, "zotero_api_key", "dummy-zotero-key")
+        monkeypatch.setattr(settings, "zotero_user_id", "999999")
+        monkeypatch.setattr(zot.httpx, "Client", FakeClient)
+        res = zot.sync_pdf_attachments(library="web", limit=10)
+        assert res["pdfs_queued"] == 1
+        assert len(res["document_ids"]) == 1
+        docs = client.get("/api/v1/documents").json()["documents"]
+        assert any(d["id"] == res["document_ids"][0] and d["filename"] == "demo.pdf" for d in docs)
