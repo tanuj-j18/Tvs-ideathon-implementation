@@ -234,7 +234,7 @@ export default function LibraryView({
             <span className="muted-label">CANONICAL PAPERS CATALOG</span>
             <h2>All Indexed Papers ({papers.length})</h2>
           </div>
-          <div className="inline-search-row" style={{ minWidth: 300 }}>
+          <div className="inline-search-row inline-search-compact">
             <input
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}

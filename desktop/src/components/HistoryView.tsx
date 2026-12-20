@@ -106,7 +106,7 @@ export default function HistoryView({ onOpenResearch }: HistoryViewProps) {
             <span className="muted-label">SAVED RUNS ({visible.length})</span>
             <h2>Past Research Queries</h2>
           </div>
-          <div className="inline-search-row" style={{ minWidth: 280 }}>
+          <div className="inline-search-row inline-search-compact">
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
