@@ -30,6 +30,10 @@ def test_pdf_upload_is_processed_and_indexed(tmp_path, monkeypatch):
         with get_connection() as db:
             count = db.execute("SELECT COUNT(*) FROM document_chunks WHERE document_id=?", (document_id,)).fetchone()[0]
         assert count >= 1
+        deleted = client.delete(f"/api/v1/documents/{document_id}")
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] == document_id
+        assert client.get(f"/api/v1/documents/{document_id}").status_code == 404
 
 
 def test_research_endpoint_queues_and_returns_status(tmp_path, monkeypatch):
