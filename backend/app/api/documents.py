@@ -100,4 +100,15 @@ def list_papers(q: str | None = None, limit: int = 100):
                    LIMIT ?""",
                 (bounded_limit,),
             ).fetchall()
-    return {"papers": [dict(row) for row in rows]}
+    papers = []
+    for row in rows:
+        item = dict(row)
+        url = (item.get("landing_page_url") or "").strip()
+        doi = (item.get("doi") or "").replace("https://doi.org/", "").strip()
+        if url.startswith("https://api.elsevier.com/") or url.startswith("http://api.elsevier.com/"):
+            url = ""
+        elif url.startswith("https://api.openalex.org/"):
+            url = f"https://doi.org/{doi}" if doi else url.replace("https://api.openalex.org/", "https://openalex.org/")
+        item["landing_page_url"] = url or item.get("open_access_url") or (f"https://doi.org/{doi}" if doi else None)
+        papers.append(item)
+    return {"papers": papers}
