@@ -1,5 +1,5 @@
 import { CheckCircle2, ExternalLink, GitCompareArrows, ShieldCheck, Sparkles } from "lucide-react";
-import type { BenchmarkResponse, ComparePaperGroup } from "../services/api";
+import { openExternalUrl, type BenchmarkResponse, type ComparePaperGroup } from "../services/api";
 
 type BenchmarkMatrixProps = {
   benchmark: BenchmarkResponse | null;
@@ -89,15 +89,14 @@ export default function BenchmarkMatrix({ benchmark, compareGroups }: BenchmarkM
                         {group.paper.venue || "Indexed Study"}
                       </div>
                       {group.paper.doi && (
-                        <a
+                        <button
+                          type="button"
                           className="link-btn"
                           style={{ marginTop: 6 }}
-                          href={`https://doi.org/${group.paper.doi}`}
-                          target="_blank"
-                          rel="noreferrer"
+                          onClick={() => void openExternalUrl(`https://doi.org/${group.paper.doi}`)}
                         >
                           <ExternalLink size={11} /> DOI: {group.paper.doi}
-                        </a>
+                        </button>
                       )}
                     </td>
                     <td>
