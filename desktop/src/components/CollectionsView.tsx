@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle, BookMarked, CheckCircle2, Cloud, ExternalLink, FolderSync,
-  Globe, KeyRound, Library, LoaderCircle, LogOut, RefreshCw, Search,
+  Globe, KeyRound, Library, LoaderCircle, LogOut, RefreshCw, Search, FileText, Trash2,
 } from "lucide-react";
 import {
   connectZoteroWeb, disconnectZoteroWeb, getZoteroStatus, listSources, listZoteroPapers,
-  searchSources, syncZotero, syncZoteroAttachments,
+  openExternalUrl, openLocalDocumentPdf, resolvePaperUrl, searchSources, syncZotero, syncZoteroAttachments,
   type PaperItem, type SourceConfig, type ZoteroPaper, type ZoteroStatusResponse,
 } from "../services/api";
 
@@ -57,10 +57,31 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
     setError("");
     setSyncMessage("");
     try {
+      if (attachments && zoteroPapers.length === 0) {
+        await syncZotero(library, 1000).catch(() => undefined);
+      }
       const res = attachments
         ? await syncZoteroAttachments(library, 1000)
         : await syncZotero(library, 1000);
-      setSyncMessage(JSON.stringify(res));
+      const label = library === "web" ? "Web" : "Desktop";
+      if (attachments) {
+        const queued = Number(res.pdfs_queued ?? 0);
+        const skipped = Number(res.skipped ?? 0);
+        const failed = Number(res.failed ?? 0);
+        let msg = `Zotero ${label} PDFs: ${queued} queued & syncing (${skipped} already synced/non-PDF, ${failed} failed).`;
+        if (failed > 0 && queued === 0) {
+          msg += " Note: Linked local-drive PDFs without Zotero Cloud storage cannot be downloaded remotely.";
+        }
+        setSyncMessage(msg);
+        if (queued > 0) {
+          window.setTimeout(() => { void onLibraryChanged(); }, 2500);
+        }
+      } else {
+        const processed = Number(res.papers_processed ?? 0);
+        const inserted = Number(res.inserted ?? 0);
+        const updated = Number(res.matched_or_updated ?? 0);
+        setSyncMessage(`Zotero ${label} library synced: ${processed} papers (${inserted} new, ${updated} updated).`);
+      }
       await loadCollections();
       await onLibraryChanged();
     } catch (e) {
@@ -191,14 +212,17 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
               {!zoteroStatus?.web.connected && (
                 <div className="zot-connect-box">
                   <div className="btn-row" style={{ justifyContent: "space-between" }}>
-                    <a
+                    <button
+                      type="button"
                       className="link-btn"
-                      href="https://www.zotero.org/settings/keys/new?name=TVS+RiDE+Research+Assistant&library_access=1&write_access=0"
-                      target="_blank"
-                      rel="noreferrer"
+                      onClick={() =>
+                        void openExternalUrl(
+                          "https://www.zotero.org/settings/keys/new?name=TVS+RiDE+Research+Assistant&library_access=1&write_access=0",
+                        ).catch((e) => setError(e instanceof Error ? e.message : "Could not open browser"))
+                      }
                     >
                       <KeyRound size={12} /> Get Free Zotero Key on zotero.org ↗
-                    </a>
+                    </button>
                   </div>
                   <div className="inline-search-row">
                     <input
