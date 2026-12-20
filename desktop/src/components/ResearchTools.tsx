@@ -6,7 +6,7 @@ import {
 import BenchmarkMatrix from "./BenchmarkMatrix";
 import {
   benchmarkTools, compareEvidence, downloadReport, findGapCandidates, isTauriRuntime,
-  listHistory, openSavedFilePath, searchSources, syncZotero, syncZoteroAttachments,
+  listHistory, openExternalUrl, openSavedFilePath, resolvePaperUrl, searchSources, syncZotero, syncZoteroAttachments,
   type BenchmarkResponse, type ComparePaperGroup, type HistoryItem, type PaperItem,
 } from "../services/api";
 
@@ -50,7 +50,16 @@ export default function ResearchTools() {
       const res = attachments
         ? await syncZoteroAttachments("local", 1000)
         : await syncZotero("local", 1000);
-      setStatusMsg(`Zotero sync completed: ${JSON.stringify(res)}`);
+      if (attachments) {
+        const q = Number(res.pdfs_queued ?? 0);
+        const s = Number(res.skipped ?? 0);
+        const f = Number(res.failed ?? 0);
+        setStatusMsg(`Zotero Desktop PDF sync: ${q} queued for indexing, ${s} skipped/existing, ${f} failed.`);
+      } else {
+        const proc = Number(res.papers_processed ?? 0);
+        const ins = Number(res.inserted ?? 0);
+        setStatusMsg(`Zotero Desktop sync: ${proc} papers processed (${ins} new added).`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Zotero sync failed");
     } finally {
@@ -247,7 +256,7 @@ export default function ResearchTools() {
           )}
           <div className="catalog-list">
             {multiResults.results.map((paper, idx) => {
-              const link = paper.landing_page_url || (paper.doi ? `https://doi.org/${paper.doi}` : null);
+              const link = resolvePaperUrl(paper);
               return (
                 <article className="catalog-card" key={`${paper.source_name}-${paper.doi || idx}`}>
                   <div className="catalog-top">
@@ -261,9 +270,9 @@ export default function ResearchTools() {
                   <div className="catalog-footer">
                     <span className="muted-tiny">{paper.doi ? `DOI: ${paper.doi}` : "No DOI"}</span>
                     {link && (
-                      <a className="link-btn" href={link} target="_blank" rel="noreferrer">
-                        <ExternalLink size={12} /> Verify Source ↗
-                      </a>
+                      <button type="button" className="link-btn" onClick={() => void openExternalUrl(link)}>
+                        <ExternalLink size={12} /> Open Paper ↗
+                      </button>
                     )}
                   </div>
                 </article>
