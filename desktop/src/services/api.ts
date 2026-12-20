@@ -367,6 +367,40 @@ export async function openSavedFilePath(path: string): Promise<void> {
   }
 }
 
+export function resolvePaperUrl(item: {
+  url?: string | null;
+  landing_page_url?: string | null;
+  open_access_url?: string | null;
+  doi?: string | null;
+}): string | null {
+  const cleanDoi = (item.doi ?? "")
+    .replace(/^https?:\/\/doi\.org\//i, "")
+    .trim();
+  const candidates = [item.url, item.landing_page_url, item.open_access_url];
+  for (const raw of candidates) {
+    const val = (raw ?? "").trim();
+    if (!val) continue;
+    if (/^https?:\/\/api\.elsevier\.com\//i.test(val)) continue;
+    if (/^https?:\/\/api\.openalex\.org\//i.test(val)) {
+      return cleanDoi
+        ? `https://doi.org/${cleanDoi}`
+        : val.replace(/^https?:\/\/api\.openalex\.org\//i, "https://openalex.org/");
+    }
+    if (/^https?:\/\//i.test(val)) return val;
+  }
+  return cleanDoi ? `https://doi.org/${cleanDoi}` : null;
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const clean = url.trim();
+  if (!clean) return;
+  if (isTauriRuntime()) {
+    await invoke("open_external_url", { url: clean });
+    return;
+  }
+  window.open(clean, "_blank", "noopener,noreferrer");
+}
+
 export const getCredentials = () => request<{ credentials: CredentialItem[] }>("/credentials");
 export const saveCredentials = (credentials: Record<string, string>) =>
   request<{ updated: string[]; credentials: CredentialItem[] }>("/credentials", {
