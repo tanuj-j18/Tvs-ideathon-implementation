@@ -44,15 +44,24 @@ async def search_works(query: str, per_page: int | None = None) -> list[dict[str
         location = item.get("primary_location") or {}
         source = location.get("source") or {}
         oa = item.get("open_access") or {}
+        raw_id = item.get("id")
+        web_id = raw_id.replace("https://api.openalex.org/", "https://openalex.org/") if isinstance(raw_id, str) else None
+        clean_doi = (item.get("doi") or "").replace("https://doi.org/", "").strip() or None
+        landing = (
+            (f"https://doi.org/{clean_doi}" if clean_doi else None)
+            or location.get("landing_page_url")
+            or oa.get("oa_url")
+            or web_id
+        )
         normalized.append({
-            "external_id": item.get("id"),
+            "external_id": raw_id,
             "title": item.get("title") or "Untitled paper",
             "abstract": reconstruct_abstract(item.get("abstract_inverted_index")),
-            "doi": (item.get("doi") or "").replace("https://doi.org/", "") or None,
+            "doi": clean_doi,
             "publication_year": item.get("publication_year"),
             "authors": authors,
             "venue": source.get("display_name"),
-            "landing_page_url": item.get("doi") or item.get("id"),
+            "landing_page_url": landing,
             "open_access_url": oa.get("oa_url"),
             "source_name": "openalex",
             "cited_by_count": item.get("cited_by_count", 0),
