@@ -81,10 +81,13 @@ def papers(limit: int = Query(default=100, ge=1, le=500)):
 def sync_attachments(background_tasks: BackgroundTasks, library: str = Query(default="local", pattern="^(local|web)$"), limit: int = Query(default=1000, ge=1, le=5000)):
     try:
         result = sync_pdf_attachments(library=library, limit=limit)
-        with get_connection() as db:
-            rows = db.execute("SELECT id FROM documents WHERE status='queued' ORDER BY created_at DESC LIMIT ?", (result["pdfs_queued"],)).fetchall()
-        for row in rows:
-            background_tasks.add_task(process_document, row["id"])
+        doc_ids = result.get("document_ids") or []
+        if not doc_ids and result.get("pdfs_queued", 0) > 0:
+            with get_connection() as db:
+                rows = db.execute("SELECT id FROM documents WHERE status='queued' ORDER BY created_at DESC LIMIT ?", (result["pdfs_queued"],)).fetchall()
+            doc_ids = [row["id"] for row in rows]
+        for doc_id in doc_ids:
+            background_tasks.add_task(process_document, doc_id)
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
