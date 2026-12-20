@@ -112,13 +112,12 @@ def run_research(job_id: str, query: str, providers: list[str] | None = None) ->
         _set_job(job_id, "running", 65, "Retrieving evidence from indexed papers and PDFs")
         evidence, retrieval_warnings = hybrid_retrieve(query, _get_top_k())
 
-        # Enrich evidence items with real DOI/URL before citation validation & synthesis
+        # Enrich evidence items with real browser-safe DOI/URL before citation validation & synthesis
         enriched_evidence = []
         for item in evidence:
             doi = item.get("doi") or _paper_doi(item.get("paper_id"))
-            url = item.get("url") or item.get("landing_page_url") or _paper_url(item.get("paper_id"))
-            if not url and doi:
-                url = f"https://doi.org/{doi}"
+            raw_url = item.get("url") or item.get("landing_page_url") or item.get("open_access_url") or _paper_url(item.get("paper_id"))
+            url = _resolve_browser_url(raw_url, item.get("open_access_url"), doi)
             enriched_evidence.append({**item, "doi": doi, "url": url})
 
         _set_job(job_id, "running", 85, "Preparing citation-verified response")
@@ -173,9 +172,28 @@ def _paper_doi(paper_id):
     return row["doi"] if row else None
 
 
+def _resolve_browser_url(url: str | None, open_access_url: str | None, doi: str | None) -> str | None:
+    clean_doi = (doi or "").replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
+    candidates = [url, open_access_url]
+    for cand in candidates:
+        if not cand or not isinstance(cand, str):
+            continue
+        c = cand.strip()
+        if not c:
+            continue
+        if c.startswith("https://api.elsevier.com/") or c.startswith("http://api.elsevier.com/"):
+            continue
+        if c.startswith("https://api.openalex.org/"):
+            return f"https://doi.org/{clean_doi}" if clean_doi else c.replace("https://api.openalex.org/", "https://openalex.org/")
+        return c
+    return f"https://doi.org/{clean_doi}" if clean_doi else None
+
+
 def _paper_url(paper_id):
     if not paper_id:
         return None
     with get_connection() as db:
-        row = db.execute("SELECT landing_page_url FROM papers WHERE id=?", (paper_id,)).fetchone()
-    return row["landing_page_url"] if row else None
+        row = db.execute("SELECT landing_page_url, open_access_url, doi FROM papers WHERE id=?", (paper_id,)).fetchone()
+    if not row:
+        return None
+    return _resolve_browser_url(row["landing_page_url"], row["open_access_url"], row["doi"])
