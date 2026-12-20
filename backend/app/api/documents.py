@@ -57,6 +57,20 @@ def get_document_file(document_id: str):
     return FileResponse(path=str(file_path), media_type="application/pdf", filename=row["filename"])
 
 
+@router.delete("/documents/{document_id}")
+def delete_document(document_id: str):
+    with get_connection() as db:
+        row = db.execute("SELECT id, filename, stored_path FROM documents WHERE id=?", (document_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Document not found")
+        db.execute("DELETE FROM documents WHERE id=?", (document_id,))
+    try:
+        Path(row["stored_path"]).unlink(missing_ok=True)
+    except OSError:
+        pass
+    return {"deleted": document_id, "filename": row["filename"]}
+
+
 @router.get("/papers")
 def list_papers(q: str | None = None, limit: int = 100):
     bounded_limit = max(1, min(limit, 500))
