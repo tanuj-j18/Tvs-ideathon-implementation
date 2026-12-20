@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle, CheckCircle2, Cpu, Eye, EyeOff, KeyRound,
-  LoaderCircle, RefreshCw, Save, ShieldCheck, Trash2, Zap,
+  LoaderCircle, Moon, RefreshCw, Save, ShieldCheck, Sun, Trash2, Zap,
 } from "lucide-react";
 import {
   deleteCredential, getCredentials, getSettings, listSources,
@@ -11,12 +11,14 @@ import {
 
 type SettingsViewProps = {
   health: HealthResponse | null;
+  theme: "light" | "dark";
+  onChangeTheme: (next: "light" | "dark") => void;
   onRefreshHealth: () => Promise<void>;
 };
 
 const ALL_SOURCES = ["openalex", "crossref", "semantic_scholar", "scopus"];
 
-export default function SettingsView({ health, onRefreshHealth }: SettingsViewProps) {
+export default function SettingsView({ health, theme, onChangeTheme, onRefreshHealth }: SettingsViewProps) {
   const [topK, setTopK] = useState(8);
   const [defaultSources, setDefaultSources] = useState<string[]>(["openalex", "crossref", "semantic_scholar"]);
   const [privacyCloudEnabled, setPrivacyCloudEnabled] = useState(false);
@@ -164,6 +166,34 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
       {savedMsg && <div className="success-banner"><CheckCircle2 size={15} />{savedMsg}</div>}
 
       <section className="section-card" style={{ marginBottom: 18 }}>
+        <div className="theme-toggle-card">
+          <div>
+            <span className="muted-label">APPEARANCE</span>
+            <h2>Theme Mode</h2>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-muted)" }}>
+              Switch cleanly between warm Daylight and Dark workspace themes. Saved automatically.
+            </p>
+          </div>
+          <div className="theme-segmented" role="group" aria-label="Theme mode">
+            <button
+              type="button"
+              className={`theme-seg-btn ${theme === "light" ? "active" : ""}`}
+              onClick={() => onChangeTheme("light")}
+            >
+              <Sun size={14} /> Light Mode
+            </button>
+            <button
+              type="button"
+              className={`theme-seg-btn ${theme === "dark" ? "active" : ""}`}
+              onClick={() => onChangeTheme("dark")}
+            >
+              <Moon size={14} /> Dark Mode
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="section-card" style={{ marginBottom: 18 }}>
         <div className="card-heading" style={{ flexWrap: "wrap", gap: 12 }}>
           <div>
             <span className="muted-label">USER API KEYS (STORED LOCALLY IN SQLITE)</span>
@@ -309,7 +339,7 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
               />
               <span>
                 <b>Allow cloud LLM synthesis when OpenAI API key is set</b>
-                <small style={{ display: "block", color: "#738078" }}>
+                <small style={{ display: "block", color: "var(--text-muted)" }}>
                   Without an OpenAI/Ollama key, the assistant stays in 100% local Extractive Fallback mode.
                 </small>
               </span>
@@ -342,8 +372,8 @@ export default function SettingsView({ health, onRefreshHealth }: SettingsViewPr
           </ul>
 
           {sourceConfigs.length > 0 && (
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid #edf0eb" }}>
-              <small style={{ color: "#738078" }}>
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-soft)" }}>
+              <small style={{ color: "var(--text-muted)" }}>
                 Ready scholarly providers: {sourceConfigs.filter((s) => s.configured).map((s) => s.id.replace("_", " ")).join(", ")}
               </small>
             </div>

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
   Activity, BookOpen, CheckCircle2, Download, ExternalLink, FileSearch, FileText, FileUp,
-  FolderOpen, GitCompareArrows, KeyRound, LoaderCircle, RefreshCw, Search, Settings2,
-  ShieldCheck, AlertCircle, Trash2,
+  FolderOpen, GitCompareArrows, KeyRound, LoaderCircle, Moon, RefreshCw, Search, Settings2,
+  ShieldCheck, AlertCircle, Sun, Trash2,
 } from "lucide-react";
 import ResearchTools from "./components/ResearchTools";
 import LibraryView from "./components/LibraryView";
@@ -14,12 +14,13 @@ import MarkdownAnswer from "./components/MarkdownAnswer";
 import BenchmarkMatrix from "./components/BenchmarkMatrix";
 import {
   benchmarkTools, checkBackendHealth, compareEvidence, createResearch, deleteDocument,
-  downloadReport, getResearch, isTauriRuntime, listDocuments, openExternalUrl,
-  openLocalDocumentPdf, openSavedFilePath, resolvePaperUrl, uploadPdf,
+  downloadReport, getResearch, getSettings, isTauriRuntime, listDocuments, openExternalUrl,
+  openLocalDocumentPdf, openSavedFilePath, patchSettings, resolvePaperUrl, uploadPdf,
   type BenchmarkResponse, type ComparePaperGroup, type DocumentItem,
   type HealthResponse, type ResearchStatus,
 } from "./services/api";
 
+type ThemeMode = "light" | "dark";
 
 type ConnectionState = "checking" | "connected" | "offline";
 type ActiveTab = "research" | "library" | "collections" | "history" | "settings";
@@ -40,6 +41,9 @@ const RESEARCH_PROVIDERS = [
 ];
 
 export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() =>
+    typeof window !== "undefined" && window.localStorage.getItem("ride_theme") === "dark" ? "dark" : "light",
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>("research");
   const [connection, setConnection] = useState<ConnectionState>("checking");
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -58,10 +62,29 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("ride_theme", theme);
+  }, [theme]);
+
+  const handleChangeTheme = useCallback((next: ThemeMode) => {
+    setTheme(next);
+    void patchSettings({ theme: next }).catch(() => undefined);
+  }, []);
+
   const tryRefresh = useCallback(async (): Promise<boolean> => {
     try {
       const [healthResult, documentResult] = await Promise.all([checkBackendHealth(), listDocuments()]);
       setHealth(healthResult); setDocuments(documentResult.documents); setConnection("connected");
+      getSettings()
+        .then((res) => {
+          const row = res.settings.find((s) => s.key === "theme");
+          if (row) {
+            const parsed = JSON.parse(row.value);
+            if (parsed === "light" || parsed === "dark") setTheme(parsed);
+          }
+        })
+        .catch(() => undefined);
       return true;
     } catch {
       setConnection("offline");
@@ -242,6 +265,14 @@ export default function App() {
         <header className="topbar">
           <div className="breadcrumb">Workspace <span>/</span> <b>{TAB_LABELS[activeTab]}</b></div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="topbar-key-btn"
+              title={`Switch to ${theme === "dark" ? "Light" : "Dark"} Mode`}
+              onClick={() => handleChangeTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />} {theme === "dark" ? "Light" : "Dark"}
+            </button>
             <button type="button" className="topbar-key-btn" onClick={() => setActiveTab("settings")}>
               <KeyRound size={13} /> API Keys
             </button>
@@ -467,7 +498,7 @@ export default function App() {
         )}
 
         {activeTab === "settings" && (
-          <SettingsView health={health} onRefreshHealth={refresh} />
+          <SettingsView health={health} theme={theme} onChangeTheme={handleChangeTheme} onRefreshHealth={refresh} />
         )}
 
         <footer>TVS RiDE Research Assistant <span>·</span> Local-first research workspace</footer>
