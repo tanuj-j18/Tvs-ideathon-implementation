@@ -1,20 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  AlertCircle, BookMarked, CheckCircle2, Cloud, ExternalLink, FolderSync,
-  Globe, KeyRound, Library, LoaderCircle, LogOut, RefreshCw, Search, FileText, Trash2,
+  AlertCircle, BookMarked, CheckCircle2, Cloud, ExternalLink, FileText, FolderSync,
+  Globe, KeyRound, Library, LoaderCircle, LogOut, RefreshCw, Search, Trash2,
 } from "lucide-react";
 import {
   connectZoteroWeb, disconnectZoteroWeb, getZoteroStatus, listSources, listZoteroPapers,
   openExternalUrl, openLocalDocumentPdf, resolvePaperUrl, searchSources, syncZotero, syncZoteroAttachments,
-  type PaperItem, type SourceConfig, type ZoteroPaper, type ZoteroStatusResponse,
+  type DocumentItem, type PaperItem, type SourceConfig, type ZoteroPaper, type ZoteroStatusResponse,
 } from "../services/api";
 
 type CollectionsViewProps = {
+  documents: DocumentItem[];
+  deletingDocId: string | null;
+  onDeleteDocument: (doc: DocumentItem) => Promise<void>;
   onLibraryChanged: () => Promise<void>;
   onOpenSettings: () => void;
 };
 
-export default function CollectionsView({ onLibraryChanged, onOpenSettings }: CollectionsViewProps) {
+export default function CollectionsView({
+  documents,
+  deletingDocId,
+  onDeleteDocument,
+  onLibraryChanged,
+  onOpenSettings,
+}: CollectionsViewProps) {
   const [zoteroStatus, setZoteroStatus] = useState<ZoteroStatusResponse | null>(null);
   const [zoteroPapers, setZoteroPapers] = useState<ZoteroPaper[]>([]);
   const [sources, setSources] = useState<SourceConfig[]>([]);
@@ -271,16 +280,57 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
               No Zotero items synced yet. Connect Zotero Cloud above or open Zotero Desktop and click "Sync Desktop Library".
             </p>
           ) : (
-            <div className="document-list">
-              {zoteroPapers.slice(0, 20).map((zp) => (
-                <div className="document-item" key={`${zp.library_type}-${zp.item_key}`}>
-                  <div>
-                    <b>{zp.title}</b>
-                    <small>{zp.publication_year || "n.d."} · {zp.venue || zp.item_type} · {zp.library_type}</small>
+            <div className="document-list scrollable-docs">
+              {zoteroPapers.slice(0, 40).map((zp) => {
+                const zpUrl = resolvePaperUrl(zp);
+                return (
+                  <div className="document-item" key={`${zp.library_type}-${zp.item_key}`}>
+                    <div>
+                      <b>{zp.title}</b>
+                      <small>{zp.publication_year || "n.d."} · {zp.venue || zp.item_type} · {zp.library_type}</small>
+                    </div>
+                    {zpUrl && (
+                      <button type="button" className="link-btn" title="Open Paper" onClick={() => void openExternalUrl(zpUrl)}>
+                        <ExternalLink size={12} /> Open
+                      </button>
+                    )}
                   </div>
-                  {zp.landing_page_url && (
-                    <a className="link-btn" href={zp.landing_page_url} target="_blank" rel="noreferrer"><ExternalLink size={12} /></a>
-                  )}
+                );
+              })}
+            </div>
+          )}
+
+          <h3 className="subhead">Synced &amp; Local PDFs ({documents.length})</h3>
+          {documents.length === 0 ? (
+            <p className="empty-state">
+              No PDFs indexed yet. Click "Sync Web PDFs" / "Sync Desktop PDFs" above or upload a PDF on Research / My Library.
+            </p>
+          ) : (
+            <div className="document-list scrollable-docs">
+              {documents.map((doc) => (
+                <div className="document-item" key={doc.id}>
+                  <div>
+                    <b>{doc.filename}</b>
+                    <small>{doc.page_count} pages · {doc.extraction_method || doc.status}</small>
+                  </div>
+                  <div className="doc-row-right">
+                    <span className={`doc-status ${doc.status}`}>{doc.status}</span>
+                    <button
+                      type="button"
+                      className="doc-action-btn"
+                      onClick={() => void openLocalDocumentPdf(doc.id, doc.filename).catch((e) => setError(e instanceof Error ? e.message : "Could not open PDF"))}
+                    >
+                      <FileText size={11} /> View
+                    </button>
+                    <button
+                      type="button"
+                      className="doc-action-btn danger"
+                      disabled={deletingDocId === doc.id}
+                      onClick={() => void onDeleteDocument(doc).catch((e) => setError(e instanceof Error ? e.message : "Delete failed"))}
+                    >
+                      {deletingDocId === doc.id ? <LoaderCircle className="spin" size={11} /> : <Trash2 size={11} />}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -349,18 +399,23 @@ export default function CollectionsView({ onLibraryChanged, onOpenSettings }: Co
                   {searchResult.warnings.map((w, i) => <p key={i}><AlertCircle size={13} />{w}</p>)}
                 </div>
               )}
-              <div className="document-list">
-                {searchResult.results.slice(0, 12).map((item, idx) => (
-                  <div className="document-item" key={`${item.source_name}-${item.doi || idx}`}>
-                    <div>
-                      <b>{item.title}</b>
-                      <small>{item.source_name} · {item.publication_year || "n.d."}{item.doi ? ` · DOI: ${item.doi}` : ""}</small>
+              <div className="document-list scrollable-docs">
+                {searchResult.results.slice(0, 20).map((item, idx) => {
+                  const itemUrl = resolvePaperUrl(item);
+                  return (
+                    <div className="document-item" key={`${item.source_name}-${item.doi || idx}`}>
+                      <div>
+                        <b>{item.title}</b>
+                        <small>{item.source_name} · {item.publication_year || "n.d."}{item.doi ? ` · DOI: ${item.doi}` : ""}</small>
+                      </div>
+                      {itemUrl && (
+                        <button type="button" className="link-btn" title="Open Paper" onClick={() => void openExternalUrl(itemUrl)}>
+                          <ExternalLink size={12} /> Open
+                        </button>
+                      )}
                     </div>
-                    {item.landing_page_url && (
-                      <a className="link-btn" href={item.landing_page_url} target="_blank" rel="noreferrer"><ExternalLink size={12} /></a>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
